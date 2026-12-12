@@ -35,8 +35,10 @@ def _get_text_pdf(data: bytes) -> tuple[list[tuple[int, str]], list[dict]]:
             pages.append((i + 1, t)); info.append({"page": i + 1, "mode": "text"})
         else:
             try:
-                t = _ocr_pdf_page(page)
-                pages.append((i + 1, t)); info.append({"page": i + 1, "mode": "scanned-ocr"})
+                t, conf = _ocr_pdf_page(page)
+                if len(t.strip()) < 5:
+                    raise ValueError("OCR found no readable text on this page")
+                pages.append((i + 1, t)); info.append({"page": i + 1, "mode": "scanned-ocr", "ocr_conf": conf})
             except ValueError as e:
                 pages.append((i + 1, "")); info.append({"page": i + 1, "mode": "failed", "reason": str(e)[:160]})
     full = "\n".join(t for _, t in pages)
@@ -47,48 +49,169 @@ def _get_text_pdf(data: bytes) -> tuple[list[tuple[int, str]], list[dict]]:
     return pages, info
 
 
-def tesseract_status() -> dict:
+_TESS_CACHE: dict = {"value": None}
+_LOCAL_TESSDATA = __import__("os").path.join(__import__("os").path.dirname(__file__), "tessdata")
+
+
+def _find_tesseract() -> str | None:
+    """TESSERACT_CMD env > PATH > standard Windows install locations. No PATH change needed."""
+    import os, shutil
+    cands = [os.environ.get("TESSERACT_CMD"), shutil.which("tesseract"),
+             r"C:\Program Files\Tesseract-OCR\tesseract.exe", r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe"),
+             "/usr/bin/tesseract", "/usr/local/bin/tesseract", "/opt/homebrew/bin/tesseract"]
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
+def _tess_config() -> str:
+    """Prefer the project-local tessdata (eng+hin, no admin rights needed) when present."""
+    import os
+    d = os.environ.get("KFSGUARD_TESSDATA") or (_LOCAL_TESSDATA if os.path.isfile(os.path.join(_LOCAL_TESSDATA, "eng.traineddata")) else None)
+    if d:
+        # Via env, not --tessdata-dir: pytesseract's Windows arg split keeps quote marks in paths.
+        os.environ["TESSDATA_PREFIX"] = d
+    return ""
+
+
+def tesseract_status(refresh: bool = False) -> dict:
+    if _TESS_CACHE["value"] is not None and not refresh:
+        return dict(_TESS_CACHE["value"])
     try:
         import pytesseract  # type: ignore
     except ImportError:
         return {"installed": False, "exe": False, "langs": [],
                 "hint": "pip install pytesseract (in .venv) + install Tesseract executable"}
+    exe = _find_tesseract()
+    if exe:
+        pytesseract.pytesseract.tesseract_cmd = exe
     try:
-        from pytesseract import get_tesseract_version
-        ver = str(get_tesseract_version())
+        ver = str(pytesseract.get_tesseract_version())
     except Exception:
-        return {"installed": True, "exe": False, "langs": [],
-                "hint": "Tesseract executable not found. Windows: winget install UB-Mannheim.TesseractOCR, then add to PATH. Needs eng+hin packs."}
+        out = {"installed": True, "exe": False, "langs": [],
+               "hint": "Tesseract executable not found. Windows: winget install UB-Mannheim.TesseractOCR (no PATH change needed). Needs eng+hin packs."}
+        _TESS_CACHE["value"] = out  # cached so a missing exe is not re-probed per page
+        return dict(out)
     try:
-        import pytesseract
-        langs = pytesseract.get_languages()
+        _tess_config()
+        langs = [l for l in pytesseract.get_languages() if l != "osd"]
     except Exception:
         langs = []
-    return {"installed": True, "exe": True, "version": ver, "langs": langs,
-            "hint": "Add Hindi: install hin.traineddata into tessdata." if "hin" not in langs else "eng+hin ready"}
+    out = {"installed": True, "exe": True, "path": exe, "version": ver, "langs": langs,
+           "hint": "Add Hindi: put hin.traineddata in backend/tessdata." if "hin" not in langs else "eng+hin ready"}
+    _TESS_CACHE["value"] = out
+    return dict(out)
 
 
-def _ocr_image_bytes(data: bytes) -> tuple[str, str]:
+def _prepare_image(img, info: dict | None = None):
+    """Phone photos / scans -> OCR-friendly image: honour EXIF rotation, fix 90/180/270 orientation
+    (Tesseract OSD), grayscale, upscale small images, stretch contrast. OSD's detected script is
+    written to info['script'] so the caller can pick the OCR language."""
+    from PIL import Image, ImageOps
+    img = ImageOps.exif_transpose(img)
+    if img.mode not in ("L", "RGB"):
+        img = img.convert("RGB")
+    g = ImageOps.autocontrast(ImageOps.grayscale(img), cutoff=1)
+
+    def _fit(x, lo=1800, hi=4000):
+        # Scale on the text axis (width after orientation is fixed); resample only once.
+        if x.width < lo:
+            return x.resize((lo, int(x.height * lo / x.width)), Image.LANCZOS)
+        if x.width > hi:  # bound work on huge camera images
+            return x.resize((hi, int(x.height * hi / x.width)), Image.LANCZOS)
+        return x
+    # 1) orientation + script on a temporary copy; 2) lossless transpose of the real image;
+    # 3) only then upscale. (Upscaling sideways and rotating afterwards resampled twice and
+    # turned '2496.21' into '2496.24' on a sideways phone photo.)
+    try:
+        import pytesseract  # type: ignore
+        s = 1800 / max(g.size)
+        probe = g if s <= 1 else g.resize((int(g.width * s), int(g.height * s)), Image.LANCZOS)
+        osd = pytesseract.image_to_osd(probe, config=_tess_config() + " --psm 0", output_type=pytesseract.Output.DICT, timeout=30)
+        rot = int(osd.get("rotate", 0) or 0)
+        if info is not None:
+            info["script"] = str(osd.get("script", "") or "")
+            info["script_conf"] = float(osd.get("script_conf", 0) or 0)
+        if rot in (90, 180, 270) and float(osd.get("orientation_conf", 0) or 0) >= 2.0:
+            g = g.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+                             270: Image.Transpose.ROTATE_90}[rot])
+            if info is not None:
+                info["rotated"] = rot
+    except Exception:
+        pass  # OSD needs enough text; orientation left as-is
+    return _fit(g)
+
+
+def _ocr_image(img) -> tuple[str, str, float]:
+    """Returns (text, lang, mean word confidence 0-100)."""
     st = tesseract_status()
     if not st.get("exe"):
         raise ValueError("OCR required but Tesseract executable not found. " + st.get("hint", ""))
     import pytesseract  # type: ignore
-    from PIL import Image
-    img = Image.open(io.BytesIO(data))
-    lang = "eng+hin" if "hin" in st.get("langs", []) else "eng"
-    return pytesseract.image_to_string(img, lang=lang), lang
+    info: dict = {}
+    try:
+        g = _prepare_image(img, info)
+        # Language by detected script: mixing the Hindi model into Latin pages makes English worse
+        # (seen: 'loan' read as '1081'), so Hindi is added only when the page is Devanagari.
+        has_hin = "hin" in st.get("langs", [])
+        lang = "hin+eng" if (has_hin and info.get("script") == "Devanagari") else "eng"
+        cfg = _tess_config() + " --psm 3"
+        data = pytesseract.image_to_data(g, lang=lang, config=cfg, output_type=pytesseract.Output.DICT, timeout=90)
+    except (pytesseract.TesseractError, RuntimeError, OSError) as e:
+        raise ValueError(f"OCR failed: {str(e)[:140]}")
+    if lang == "eng" and has_hin and not info.get("script"):
+        # Script unknown (too little text for OSD): try Hindi too and keep the more confident read.
+        try:
+            d2 = pytesseract.image_to_data(g, lang="hin+eng", config=cfg, output_type=pytesseract.Output.DICT, timeout=90)
+            c1 = [float(c) for c, w in zip(data["conf"], data["text"]) if str(w).strip() and float(c) >= 0]
+            c2 = [float(c) for c, w in zip(d2["conf"], d2["text"]) if str(w).strip() and float(c) >= 0]
+            if c2 and (not c1 or sum(c2) / len(c2) > sum(c1) / len(c1) + 5):
+                data, lang = d2, "hin+eng"
+        except (pytesseract.TesseractError, RuntimeError, OSError):
+            pass
+    confs = [float(c) for c, w in zip(data["conf"], data["text"]) if str(w).strip() and float(c) >= 0]
+    conf = round(sum(confs) / len(confs), 1) if confs else 0.0
+    # Rebuild lines in reading order (block, paragraph, line) so label + value stay on one line.
+    lines: dict = {}
+    for i, w in enumerate(data["text"]):
+        if str(w).strip():
+            key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
+            lines.setdefault(key, []).append(str(w))
+    text = "\n".join(" ".join(ws) for _, ws in sorted(lines.items()))
+    return _ocr_clean(text), lang, conf
 
 
-def _ocr_pdf_page(pymupdf_page, dpi: int = 200) -> str:
+def _ocr_clean(t: str) -> str:
+    """Conservative OCR normalisation. Only unambiguous fixes: never rewrites digits."""
+    t = t.replace("\u2014", "-").replace("\u2013", "-")
+    t = re.sub(r"\bR[s5][.,]?\s?(?=\d)", "Rs ", t)            # 'R5 50,000' / 'Rs.50,000' -> 'Rs 50,000'
+    t = re.sub(r"(?<=\d)\s?,\s?(?=\d{2,3}\b)", ",", t)      # '50 ,000' -> '50,000'
+    return t
+
+
+def _ocr_image_bytes(data: bytes) -> tuple[str, str, float]:
+    from PIL import Image, UnidentifiedImageError
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except (UnidentifiedImageError, OSError):
+        raise ValueError("Image cannot be opened (corrupt or unsupported). Re-save as JPG/PNG.")
+    if img.width * img.height > 60_000_000:
+        raise ValueError("Image too large to OCR safely (over 60 megapixels). Resize and retry.")
+    return _ocr_image(img)
+
+
+def _ocr_pdf_page(pymupdf_page, dpi: int = 300) -> tuple[str, float]:
     st = tesseract_status()
     if not st.get("exe"):
         raise ValueError("Scanned page needs OCR but Tesseract executable missing. " + st.get("hint", ""))
-    import pytesseract  # type: ignore
     from PIL import Image
     pix = pymupdf_page.get_pixmap(dpi=dpi)
     img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
-    lang = "eng+hin" if "hin" in st.get("langs", []) else "eng"
-    return pytesseract.image_to_string(img, lang=lang)
+    text, _, conf = _ocr_image(img)
+    return text, conf
 
 
 def get_pages(filename: str, data: bytes) -> tuple[list[tuple[int, str]], list[dict]]:
@@ -96,14 +219,14 @@ def get_pages(filename: str, data: bytes) -> tuple[list[tuple[int, str]], list[d
     if lower.endswith(".pdf"):
         return _get_text_pdf(data)
     elif lower.endswith((".jpg", ".jpeg", ".png")):
-        txt, lang = _get_text_image(data)
+        txt, lang, conf = _get_text_image(data)
         if len(txt.strip()) < 5:
             raise ValueError("Image has no readable text (OCR empty). Retake photo or enter values manually.")
-        return [(1, txt)], [{"page": 1, "mode": f"image-ocr({lang})"}]
+        return [(1, txt)], [{"page": 1, "mode": f"image-ocr({lang})", "ocr_conf": conf}]
     raise ValueError("Only PDF/JPG/JPEG/PNG supported")
 
 
-def _get_text_image(data: bytes) -> tuple[str, str]:
+def _get_text_image(data: bytes) -> tuple[str, str, float]:
     return _ocr_image_bytes(data)
 
 
@@ -161,8 +284,31 @@ def _fee_timing(context: str | None) -> str:
     if any(k in t for k in ["per month", "monthly", "recurring", "every month", "each month"]):
         return "recurring"
     if any(k in t for k in ["after disbursement", "payable later", "on maturity", "at closure",
-                            "foreclosure", "penal", "late fee", "bounce", "at the end"]):
+                            "foreclosure", "penal", "late fee", "bounce", "at the end",
+                            "annual", "yearly", "per annum charge"]) or \
+            re.search(r"\b(payable|due|charged|collected)\s+(at|in|on|after)\s+(month|year)\s*\d+", t):
         return "later_oneoff"
+    return "unknown"
+
+
+def _fee_timing_for(field: dict) -> str:
+    """Timing from the charge's OWN line; if that line is silent, from the immediately following
+    line only when it is a continuation (no amount of its own, no other fee label). Never from
+    lines above - a neighbouring 'deducted upfront' must not relabel a different charge."""
+    ev = field.get("evidence") or ""
+    t = _fee_timing(ev)
+    if t != "unknown":
+        return t
+    ctx = field.get("context") or ""
+    lines = [l.strip() for l in ctx.splitlines()]
+    key = ev.strip()[:40]
+    for i, l in enumerate(lines):
+        if key and key in l and i + 1 < len(lines):
+            nxt = lines[i + 1]
+            if nxt and not re.search(r"(rs\.?|₹)\s?\d|\d[\d,]{2,}", nxt, re.I) and \
+                    not re.search(r"fee|charge|insurance|premium|amount|rate|apr|emi", nxt, re.I):
+                return _fee_timing(nxt)
+            break
     return "unknown"
 
 
@@ -170,7 +316,7 @@ TIMING_LABEL = {
     "deducted_upfront": "deducted upfront (already reflected in net disbursed)",
     "paid_separately": "paid separately at signing (add to day-0 cashflow to include)",
     "recurring": "recurring (add to each EMI to include)",
-    "later_oneoff": "later one-off (unsupported schedule - definitive APR refused)",
+    "later_oneoff": "later one-off (place it as a charge row in the repayment schedule)",
     "unknown": "timing unknown (clarify before trusting APR)",
 }
 
@@ -186,19 +332,21 @@ def extract_fields(filename: str, data: bytes) -> dict:
     pages, page_info = get_pages(filename, data)
     F: dict = {}
     F["lender_name"] = _field(pages, [r"(?:lender|bank|nbfc|finance)[\s:]*([A-Za-z][A-Za-z0-9 .&()\-]{2,60})"])
-    F["sanctioned_amount"] = _field(pages, [rf"sanctioned[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
-    F["net_disbursed_amount"] = _field(pages, [rf"net disbursed[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"net amount[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
+    CUR = r"(?:Rs\.?|₹|INR)\s?"
+    F["sanctioned_amount"] = _field(pages, [rf"sanctioned[^\n₹]{{0,40}}?{CUR}{NUM}", rf"sanctioned[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
+    F["net_disbursed_amount"] = _field(pages, [rf"net disbursed[^\n₹]{{0,40}}?{CUR}{NUM}", rf"net disbursed[^0-9₹]{{0,25}}₹?\s?{NUM}",
+                                               rf"net amount[^\n₹]{{0,40}}?{CUR}{NUM}", rf"net amount[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
     F["interest_rate"] = _field(pages, [rf"(?:interest rate|rate of interest)[^0-9]{{0,25}}({NUM})\s?%"], True)
     F["interest_rate_type"] = _field(pages, [r"(fixed|floating|hybrid)"])
     F["loan_tenure_months"] = _field(pages, [rf"(?:tenure|loan term|loan tenure)[^0-9]{{0,25}}({NUM})\s?(?:months|month|mo)\b"], True)
-    F["emi_amount"] = _field(pages, [rf"emi amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"instalment amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"\bemi\b\s*:\s*₹\s?{NUM}"], True)
+    F["emi_amount"] = _field(pages, [rf"emi amount[^\n₹]{{0,40}}?{CUR}{NUM}", rf"emi amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"instalment amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"\bemi\b\s*:\s*₹\s?{NUM}"], True)
     F["num_instalments"] = _field(pages, [rf"(?:number of|no\.? of)[^0-9]{{0,40}}(?:emis|epis|instalments)[^0-9]{{0,25}}({NUM})"], True)
-    F["processing_fee"] = _field(pages, [rf"processing fee[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
-    F["other_charges_re"] = _field(pages, [rf"other charges[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
+    F["processing_fee"] = _field(pages, [rf"processing fee[^\n₹]{{0,40}}?{CUR}{NUM}", rf"processing fee[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
+    F["other_charges_re"] = _field(pages, [rf"other charges[^\n₹]{{0,40}}?{CUR}{NUM}", rf"other charges[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
     F["third_party_charges"] = _field(pages, [rf"third[- ]party[^0-9₹]{{0,40}}₹?\s?{NUM}", rf"insurance (?:charges?)?[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
     for fk in ("processing_fee", "other_charges_re", "third_party_charges"):
         if F[fk].get("value") is not None:
-            F[fk]["timing"] = _fee_timing(F[fk].get("context"))
+            F[fk]["timing"] = _fee_timing_for(F[fk])
             F[fk]["timing_question"] = TIMING_QUESTION[fk]
         else:
             F[fk]["timing"] = "unknown"
@@ -232,6 +380,17 @@ def extract_fields(filename: str, data: bytes) -> dict:
     F["kfs_validity"] = _field(pages, [r"(validity[^.\n]{0,150})", r"(valid for[^.\n]{0,120})"])
     F["kfs_validity_days"] = _parse_days(F["kfs_validity"].get("evidence") or "")
     F["kfs_proposal_no"] = _field(pages, [r"proposal[^:0-9]{0,25}[:#]?\s*([A-Za-z0-9/\-]{3,30})"])
+    F["repayment_schedule"] = extract_schedule(pages)
+    # Values read by OCR are transcriptions of an image: flag them for review and say so.
+    ocr_pages = {p["page"]: p.get("ocr_conf") for p in page_info if "ocr" in str(p.get("mode", "")) and p.get("mode") != "failed"}
+    if ocr_pages:
+        for k, f in F.items():
+            if isinstance(f, dict) and f.get("status") == "found" and f.get("page") in ocr_pages:
+                f["source"] = "ocr"
+                f["ocr_conf"] = ocr_pages[f["page"]]
+                f["needs_review"] = True
+                if f.get("confidence") == "high":
+                    f["confidence"] = "ocr"
     F["_pages"] = page_info
     F["_full_text"] = full
     F["_full_text_len"] = len(full)
@@ -259,17 +418,29 @@ def _parse_days(text: str) -> dict:
     return {"value": None, "status": "not_parsed", "unit": None, "note": "duration words not recognised"}
 
 
+_OLLAMA_CACHE: dict = {"at": 0.0, "value": None}
+_OLLAMA_TTL_S = 30.0
+
+
 def ollama_status() -> dict:
-    import urllib.request, json
+    """Probe local Ollama. 127.0.0.1 (not 'localhost': on Windows that tries ::1 first and
+    a refused connection costs ~2 s per address family) with a short timeout, cached
+    briefly so every /analyze and /recalculate does not pay the probe again."""
+    import urllib.request, json, time
+    now = time.monotonic()
+    if _OLLAMA_CACHE["value"] is not None and now - _OLLAMA_CACHE["at"] < _OLLAMA_TTL_S:
+        return dict(_OLLAMA_CACHE["value"])
     try:
-        req = urllib.request.Request("http://localhost:11434/api/tags")
-        with urllib.request.urlopen(req, timeout=3) as r:
+        req = urllib.request.Request("http://127.0.0.1:11434/api/tags")
+        with urllib.request.urlopen(req, timeout=1.5) as r:
             tags = json.load(r)
         models = [m.get("name", "") for m in tags.get("models", [])]
-        return {"available": True, "models": models}
+        out = {"available": True, "models": models}
     except Exception:
-        return {"available": False, "models": [],
-                "hint": "Install Ollama from ollama.com, then run: ollama pull qwen2.5:7b (~4.7GB). Optional; deterministic pipeline works without it."}
+        out = {"available": False, "models": [],
+               "hint": "Install Ollama from ollama.com, then run: ollama pull qwen2.5:7b (~4.7GB). Optional; deterministic pipeline works without it."}
+    _OLLAMA_CACHE.update(at=now, value=out)
+    return dict(out)
 
 
 OLLAMA_SCHEMA_KEYS = ["lender_name", "sanctioned_amount", "net_disbursed_amount", "interest_rate",
@@ -472,7 +643,7 @@ def ai_assist(fields: dict, full_text: str, pages: list[tuple[int, str]] | None 
     schema = ("Return ONLY JSON with keys for these fields: " + ", ".join(targets) +
               '. Each key maps to {"value": number|string|null, "evidence": "exact snippet <=200 chars copied from text"}. Use null if absent. Do not invent.')
     try:
-        req = urllib.request.Request("http://localhost:11434/api/generate",
+        req = urllib.request.Request("http://127.0.0.1:11434/api/generate",
             data=json.dumps({"model": model, "prompt": schema + "\n\nDocument text:\n" + full_text[:3500],
                              "stream": False, "format": "json"}).encode(),
             headers={"Content-Type": "application/json"}, method="POST")
@@ -505,3 +676,119 @@ def ai_assist(fields: dict, full_text: str, pages: list[tuple[int, str]] | None 
     except Exception as e:
         status.update({"attempted": True, "model": model, "error": f"Ollama call failed: {e}. Deterministic pipeline retained."})
     return fields, status
+
+
+# ---------------------------------------------------------------------------------------
+# Repayment-schedule extraction (irregular / step-up / dated schedules).
+# Refusal-first: rows are read only in recognised shapes; any row inside the schedule
+# section that looks like a payment but cannot be read unambiguously marks the whole
+# schedule "ambiguous" so it is never used silently - the user enters it instead.
+# ---------------------------------------------------------------------------------------
+import datetime as _dt
+
+_MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_DATE_RX = (r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}|"
+            r"\d{1,2}[\s\-](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\-,]+\d{4})")
+_AMT_RX = r"(?:rs\.?|₹|inr)\s?([\d,]+(?:\.\d{1,2})?)"
+_SCHED_HEAD = re.compile(r"(repayment|amortisation|amortization|instal+ment|payment)\s+schedule", re.I)
+_CHARGE_WORDS = re.compile(r"\b(fee|charge|charges|premium|insurance|maintenance|stamp|documentation)\b", re.I)
+
+
+def parse_date(s: str | None):
+    """dd-mm-yyyy, dd/mm/yyyy, yyyy-mm-dd, '05 Jan 2027', '5-Jan-2027'. Day-first (Indian usage). None if unreadable."""
+    if not s:
+        return None
+    t = s.strip().lower().replace(",", " ")
+    try:
+        m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", t)
+        if m:
+            return _dt.date(int(m[1]), int(m[2]), int(m[3]))
+        m = re.fullmatch(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})", t)
+        if m:
+            return _dt.date(int(m[3]), int(m[2]), int(m[1]))
+        m = re.fullmatch(r"(\d{1,2})[\s\-]+([a-z]{3})[a-z]*[\s\-]+(\d{4})", t)
+        if m and m[2] in _MONTHS:
+            return _dt.date(int(m[3]), _MONTHS[m[2]], int(m[1]))
+    except ValueError:
+        return None
+    return None
+
+
+def _amount(s: str) -> float | None:
+    try:
+        return float(s.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def extract_schedule(pages: list[tuple[int, str]]) -> dict:
+    """Returns a field dict for 'repayment_schedule'. value = list of rows
+    {month | due, amount, kind: instalment|charge, label, evidence, page}."""
+    empty = {"value": None, "status": "missing", "confidence": "none", "needs_review": True,
+             "disbursal_date": None, "source": None}
+    full = "\n".join(t for _, t in pages)
+    dm = re.search(r"(?:disburs\w*|loan)\s+date[^0-9a-z]{0,10}(?:[:\-]\s*)?" + _DATE_RX, full, re.I)
+    disb = parse_date(dm.group(1)) if dm else None
+    rows, ambiguous, in_section, page_of_head = [], [], False, None
+    for pg, text in pages:
+        for raw in text.splitlines():
+            ln = raw.strip()
+            if not ln:
+                continue
+            if _SCHED_HEAD.search(ln):
+                in_section, page_of_head = True, pg
+                continue
+            if not in_section:
+                continue
+            low = ln.lower()
+            kind = "charge" if _CHARGE_WORDS.search(low) else "instalment"
+            amts = re.findall(_AMT_RX, low)
+            # Month range: "Months 7-24: Rs 3,300 per month" / "Month 7 to 24 ..."
+            m = re.match(r"months?\s+(\d{1,3})\s*(?:-|–|to)\s*(\d{1,3})\b", low)
+            if m:
+                a, b = int(m[1]), int(m[2])
+                if len(amts) == 1 and 1 <= a <= b <= 600:
+                    v = _amount(amts[0])
+                    rows += [{"month": k, "amount": v, "kind": kind, "label": ln[:80], "evidence": ln[:200], "page": pg}
+                             for k in range(a, b + 1)]
+                else:
+                    ambiguous.append(ln)
+                continue
+            # Single month: "Month 12: Annual maintenance charge Rs 500" / "Instalment 3 (month 3): Rs 2,000"
+            m = re.match(r"(?:month|instal+ment|emi)\s+(?:no\.?\s*)?(\d{1,3})\b", low)
+            if m:
+                mm = re.search(r"month\s+(\d{1,3})", low)
+                month = int(mm[1]) if mm else int(m[1])
+                if len(amts) == 1 and 1 <= month <= 600:
+                    rows.append({"month": month, "amount": _amount(amts[0]), "kind": kind, "label": ln[:80],
+                                 "evidence": ln[:200], "page": pg})
+                else:
+                    ambiguous.append(ln)
+                continue
+            # Dated row: "1  05-Jan-2027  Rs 2,000"  or  "05/01/2027  Rs 2,000"
+            dmatch = re.search(_DATE_RX, low)
+            if dmatch:
+                due = parse_date(dmatch.group(1))
+                if due and len(amts) == 1:
+                    rows.append({"due": due.isoformat(), "amount": _amount(amts[0]), "kind": kind, "label": ln[:80],
+                                 "evidence": ln[:200], "page": pg})
+                elif amts or re.search(r"\d[\d,]{2,}", low.replace(dmatch.group(1), "")):
+                    ambiguous.append(ln)
+                continue
+            # Anything else carrying money inside the section is unreadable -> ambiguous;
+            # plain prose (no amount) ends nothing and is ignored.
+            if amts and not re.match(r"(total|sum)\b", low):
+                ambiguous.append(ln)
+    if not rows and not ambiguous:
+        return empty
+    out = {"value": rows or None, "status": "found" if rows and not ambiguous else "ambiguous",
+           "confidence": "medium", "needs_review": True, "page": page_of_head, "source": "document",
+           "disbursal_date": disb.isoformat() if disb else None,
+           "evidence": f"{len(rows)} schedule rows read" + (f"; {len(ambiguous)} unreadable" if ambiguous else "")}
+    if ambiguous:
+        out["ambiguous_rows"] = [a[:120] for a in ambiguous[:10]]
+        out["value"] = None  # never use a partially-read schedule
+        out["partial_rows"] = rows[:600]
+    if any("due" in r for r in rows) and not disb and not ambiguous:
+        out["status"] = "needs_disbursal_date"
+    return out

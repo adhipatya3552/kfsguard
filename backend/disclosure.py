@@ -51,7 +51,18 @@ def check_disclosures(fields: dict, is_digital_loan: bool = True) -> list[dict]:
         ("Found. " if p else "Not found in supplied document. ") + d, "RBI KFS Annex A Part 1 item 4", d, vs if p else "missing")
 
     pe, de, _ = _present(fields, "emi_amount"); pn, dn, _ = _present(fields, "num_instalments")
-    if pe and pn:
+    sch = fields.get("repayment_schedule") if isinstance(fields.get("repayment_schedule"), dict) else {}
+    sch_rows = sch.get("value") if isinstance(sch.get("value"), list) and sch.get("status") not in ("cleared", "missing") else None
+    sch_doc = bool(sch_rows) and sch.get("source") == "document"
+    if sch_rows:
+        add("Repayment instalments (EMI count + amount)", "found",
+            f"Repayment schedule with {len(sch_rows)} rows " + ("read from the document." if sch_doc else "entered by the user (not from the document)."),
+            "RBI KFS Annex A Part 1 item 5", f"{len(sch_rows)} rows", "positive" if sch_doc else "user")
+    elif sch.get("status") == "ambiguous":
+        add("Repayment instalments (EMI count + amount)", "cannot_verify",
+            "A repayment schedule is present but could not be read reliably; enter it manually to verify.",
+            "RBI KFS Annex A Part 1 item 5", "", "ambiguous_timing")
+    elif pe and pn:
         add("Repayment instalments (EMI count + amount)", "found", f"Both present. {de} | {dn}",
             "RBI KFS Annex A Part 1 item 5", f"{de} | {dn}", "positive")
     else:
@@ -94,7 +105,11 @@ def check_disclosures(fields: dict, is_digital_loan: bool = True) -> list[dict]:
     add("APR computation sheet", "cannot_verify",
         "A printed APR number does not prove its computation sheet is attached. Ask for the sheet + amortisation schedule; verify against independent recalculation.",
         "RBI KFS para 6; Annex B", "", "na")
-    if pe and pn:
+    if sch_doc:
+        add("Amortisation schedule", "found",
+            f"A repayment schedule ({len(sch_rows)} rows) is printed in the document and was used for the APR. "
+            "Paper check only: confirm it matches the loan agreement.", "RBI KFS para 6; Annex C", "", "positive")
+    elif pe and pn:
         add("Amortisation schedule", "cannot_verify",
             "EMI + count alone do not prove the full dated schedule is attached. Ask for the schedule.",
             "RBI KFS para 6; Annex C", "", "na")

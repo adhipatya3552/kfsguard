@@ -23,6 +23,23 @@ class AprError(ValueError):
     pass
 
 
+MAX_INSTALMENTS = 600          # 50 years of monthly EMIs - beyond this is a data-entry error
+MAX_MONTHLY_RATE = 0.5         # 50%/month (600% nominal APR) - beyond this the inputs are implausible
+
+
+def _sanity(r: float, total: float, net: float) -> float:
+    """Refuse economically impossible results instead of displaying them."""
+    if total < net - 0.005:
+        raise AprError(f"REFUSED: total EMI repayments Rs {total:,.2f} are LESS than the amount received Rs {net:,.2f} - "
+                       "that would be a negative APR. One of net / EMI / instalment count is wrong. Please correct the values.")
+    if r > MAX_MONTHLY_RATE:
+        raise AprError(f"REFUSED: implied cost is {r * 1200:,.0f}% a year - implausible for a KFS. "
+                       "Check EMI, net amount and instalment count for a typo. Manual review required.")
+    if abs(total - net) < 0.005 or abs(r) < 1e-7:
+        return 0.0  # zero-cost loan: exact 0, never "-0.0%" from solver noise
+    return r
+
+
 def _as_int_count(n) -> int:
     if n is None or isinstance(n, bool):
         raise AprError("REFUSED: instalment count is required (no assumption made).")
@@ -34,6 +51,8 @@ def _as_int_count(n) -> int:
         n = int(n)
     if not isinstance(n, int) or n <= 0:
         raise AprError("REFUSED: instalment count must be a positive integer.")
+    if n > MAX_INSTALMENTS:
+        raise AprError(f"REFUSED: {n} monthly instalments (over {MAX_INSTALMENTS // 12} years) is outside scope - check the count.")
     return n
 
 
@@ -125,12 +144,12 @@ def calculate_kfs_apr(net_disbursed, emi, n, sanctioned=None) -> AprResult:
             raise AprError("REFUSED: sanctioned amount must be finite.")
         if sanctioned <= 0:
             raise AprError("REFUSED: sanctioned amount must be > 0.")
-    r = monthly_irr(net, e, n)
-    nominal = r * 12.0
-    effective = (1 + r) ** 12 - 1
     total = e * n
     if sanctioned is not None and float(sanctioned) > 0 and total < net * 0.5:
-        raise AprError("inconsistent values: total repayable far below net disbursed. Manual review required.")
+        raise AprError("REFUSED: inconsistent values - total repayable far below net disbursed. Manual review required.")
+    r = _sanity(monthly_irr(net, e, n), total, net)
+    nominal = r * 12.0
+    effective = (1 + r) ** 12 - 1
     return AprResult(monthly_rate=r, nominal_apr=nominal, effective_apr=effective,
                      total_repayable=total, total_interest_and_charges=total - net,
                      excluded_note="EMI-total minus net only; excludes any charges paid outside EMIs.")
@@ -158,9 +177,103 @@ def calculate_kfs_apr_full(net_disbursed, emi, n, upfront_separate=0.0, monthly_
     if eff_net <= 0:
         raise AprError("REFUSED: upfront separate charges >= net disbursed; confirm amounts.")
     eff_emi = e + float(monthly_extra)
-    r = monthly_irr(eff_net, eff_emi, n)
     total = eff_emi * n
+    r = _sanity(monthly_irr(eff_net, eff_emi, n), total, eff_net)
     note = (f"Includes upfront-separate Rs {float(upfront_separate):.2f} and monthly-extra Rs {float(monthly_extra):.2f}. "
             "Use only when payment timing is confirmed by the borrower/lender.")
+    return AprResult(monthly_rate=r, nominal_apr=r * 12.0, effective_apr=(1 + r) ** 12 - 1,
+                     total_repayable=total, total_interest_and_charges=total - eff_net, excluded_note=note)
+
+
+# ---------------------------------------------------------------------------------------
+# Dated / irregular schedules (step-up or step-down EMIs, skipped months, balloon payments,
+# later one-off charges). Same convention as Annex B so results are comparable:
+#   net received at t=0  =  sum( amount_k / (1 + r) ** t_k ),   t_k in MONTHS from disbursal
+#   nominal APR = r * 12, effective = (1 + r) ** 12 - 1 (informational)
+# With dates, t_k = days_since_disbursal * 12 / 365. An equal-monthly schedule (t_k = 1..n)
+# reproduces calculate_kfs_apr exactly.
+# ---------------------------------------------------------------------------------------
+
+DAYS_PER_MONTH = 365.0 / 12.0
+
+
+def months_between(start, end) -> float:
+    """Fractional months between two dates (actual days x 12 / 365)."""
+    return (end - start).days / DAYS_PER_MONTH
+
+
+def _schedule_irr(net: float, rows: list[tuple[float, float]]) -> float:
+    def f(r: float) -> float:
+        return net - sum(a / (1.0 + r) ** t for t, a in rows)
+
+    def fp(r: float) -> float:
+        return sum(t * a / (1.0 + r) ** (t + 1.0) for t, a in rows)
+
+    # f is strictly increasing in r (all t > 0, all a > 0): bracket, then Newton with bisection guard.
+    lo, hi = -0.9, 5.0
+    flo, fhi = f(lo), f(hi)
+    if flo > 0 or fhi < 0:
+        raise AprError("APR did not converge for this schedule (no solution in -90%..500%/month). Manual review required.")
+    r = 0.01
+    for _ in range(200):
+        fr = f(r)
+        if abs(fr) < 1e-10:
+            return r
+        if fr > 0:
+            hi = r
+        else:
+            lo = r
+        d = fp(r)
+        nr = r - fr / d if d > 0 else (lo + hi) / 2
+        if not (lo < nr < hi) or math.isnan(nr):
+            nr = (lo + hi) / 2
+        if abs(nr - r) < 1e-14:
+            return nr
+        r = nr
+    return r
+
+
+def calculate_schedule_apr(net_disbursed, schedule, upfront_separate=0.0) -> AprResult:
+    """APR for an arbitrary dated schedule.
+    schedule: iterable of (t_months, amount) with t_months > 0 (time from disbursal, may be fractional)
+    and amount > 0. upfront_separate: fees paid separately at signing (t = 0), reduces day-0 cash.
+    Refuses (AprError) on anything that would make the number untrustworthy."""
+    net = _as_positive("net disbursed amount", net_disbursed)
+    if not isinstance(upfront_separate, (int, float)) or isinstance(upfront_separate, bool) \
+            or math.isnan(upfront_separate) or math.isinf(upfront_separate) or upfront_separate < 0:
+        raise AprError("REFUSED: upfront_separate must be a finite number >= 0.")
+    if schedule is None:
+        raise AprError("REFUSED: repayment schedule is required.")
+    rows: list[tuple[float, float]] = []
+    for i, item in enumerate(schedule, 1):
+        try:
+            t, a = item
+        except (TypeError, ValueError):
+            raise AprError(f"REFUSED: schedule row {i} must be (month, amount).")
+        for label, v in (("month", t), ("amount", a)):
+            if v is None or isinstance(v, bool) or not isinstance(v, (int, float)) or math.isnan(v) or math.isinf(v):
+                raise AprError(f"REFUSED: schedule row {i} has an invalid {label} ({v!r}).")
+        if t <= 0:
+            raise AprError(f"REFUSED: schedule row {i} is due at or before disbursal (month {t}). "
+                           "A payment at signing belongs in 'upfront separately-paid fees', not the schedule.")
+        if t > MAX_INSTALMENTS:
+            raise AprError(f"REFUSED: schedule row {i} is due after {MAX_INSTALMENTS // 12} years - outside scope.")
+        if a <= 0:
+            raise AprError(f"REFUSED: schedule row {i} amount must be > 0 (got {a}).")
+        rows.append((float(t), float(a)))
+    if not rows:
+        raise AprError("REFUSED: repayment schedule is empty.")
+    if len(rows) > MAX_INSTALMENTS:
+        raise AprError(f"REFUSED: more than {MAX_INSTALMENTS} schedule rows - outside scope.")
+    rows.sort()
+    eff_net = net - float(upfront_separate)
+    if eff_net <= 0:
+        raise AprError("REFUSED: upfront separate charges >= net disbursed; confirm amounts.")
+    total = sum(a for _, a in rows)
+    if total < eff_net - 0.005:  # explain the impossible case before the solver fails on it
+        _sanity(0.0, total, eff_net)
+    r = _sanity(_schedule_irr(eff_net, rows), total, eff_net)
+    note = (f"Dated schedule: {len(rows)} payments from month {rows[0][0]:g} to {rows[-1][0]:g}"
+            + (f"; includes upfront-separate Rs {float(upfront_separate):.2f}" if upfront_separate else "") + ".")
     return AprResult(monthly_rate=r, nominal_apr=r * 12.0, effective_apr=(1 + r) ** 12 - 1,
                      total_repayable=total, total_interest_and_charges=total - eff_net, excluded_note=note)

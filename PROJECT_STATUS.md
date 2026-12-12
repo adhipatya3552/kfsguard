@@ -30,3 +30,22 @@ Frontend: `cd frontend; npm run dev` (or `npm run start -- -p 3100` after build)
 Tests: `.\.venv\Scripts\python -m pytest backend/tests/ -q`
 Quality: `cd frontend; npm run lint; npm run typecheck; npm run build`
 Browser E2E: `.\.venv\Scripts\pip install playwright; .\.venv\Scripts\playwright install chromium` (once, free ~130MB) then `.\.venv\Scripts\python e2e/test_browser.py` with both servers running
+
+## Pre-finale worst-case audit (2026-11-29)
+Defects reproduced against the live app, fixed, and pinned by `backend/tests/test_judge_hardening.py` + E2E section H:
+- Every request paid a ~4 s Ollama probe (Windows `localhost` refused-connection retries): now 127.0.0.1, 1.5 s timeout, 30 s cache. `/analyze` 4.3 s -> 0.13 s; backend suite 271 s -> 12 s.
+- PDF report crashed (HTTP 500) when document text contained `&` or `<` (e.g. a lender named "M&M Finance"): all report text is now XML-escaped.
+- Impossible results were displayed: repaying less than received gave a negative APR (-57.6%); a mistyped EMI gave 25-billion-% APR; 10 million instalments accepted. All now REFUSED with a named reason. Zero-interest loans show 0.0%, not -0.0%.
+- Negative fee amounts were silently ignored -> now refused.
+- Non-dict field values / malformed `_pages` from the client caused HTTP 500 -> sanitised.
+- New warning: an amount withheld (sanctioned > received) with no disclosed deduction is flagged (Offer C: Rs 1,500), on screen and in the PDF. Partial-document warning can no longer be hidden by another warning.
+- UI: sample dropdown pre-showed Offer A so selecting it did nothing; edit boxes could not accept decimals ("2496." collapsed to "2496") and read "12abc" as 12; previous document's cashflow inputs and partial-risk consent leaked into the next document; "-5 pp vs disclosed" showed "close"; raw JSON error text; re-uploading the same file did nothing.
+- README: stray non-English word removed; page description no longer claims "AI-powered" (AI is off by default).
+Verified: backend **158/158**, frontend lint + typecheck + build clean, Playwright **26/26** against real backend + production build.
+
+## OCR + irregular-schedule APR (2026-12-12)
+Implemented, with nothing existing removed (all 158 earlier backend tests and 26 earlier browser checks still pass).
+- **OCR**: Tesseract 5.4 installed (winget, UB Mannheim); found automatically (no PATH change); project-local `backend/tessdata` (eng + hin + osd, git-ignored). Photos: EXIF transpose, OSD orientation fix with lossless transpose *before* a single upscale, grayscale + autocontrast. Language chosen by detected script: eng+hin on Latin pages misread "loan" as "1081" (sanctioned ₹1,081), so Hindi is used only on Devanagari pages. Amount fields prefer the currency-marked number on the line. OCR fields carry `source: ocr` + page confidence, show an `OCR` tag, and the APR carries a check-against-document warning until edited. New warning: net received > sanctioned (likely misread). Verified: scanned Offer A and photographed Offer B extract every field identically to the text PDFs; a sideways photo (initially misread 2496.21 as 2496.24, fixed by the resample order) and a PNG scan of the irregular schedule pass.
+- **Dated / irregular schedules**: `calculate_schedule_apr` (IRR over month offsets; dates → days × 12/365; equal EMIs reproduce Annex B to 1e-12; RBI 17.07% reproduced). `extract_schedule` reads month rows, month ranges and dated rows (+ disbursal date); any unreadable money line in the schedule section makes it `ambiguous` and the APR is refused. Later one-off fees must equal the charge rows to the paisa; recurring extras are added per instalment; separate fees reduce day-0 cash as before. Schedule editor in the UI (rows by month or due date, step-up blocks, start from EMI × count, clear → old equal-EMI behaviour). Report prints the schedule; explanation EN/HI and disclosure checks are schedule-aware. Fee-timing bug fixed: timing now comes from the charge's own line (a neighbouring "deducted upfront" had relabelled the ₹500 later charge).
+- New samples F (step-up + later charge, 18.503%), G (scanned copy of A), H (phone photo of B). Samples A–E regenerated with identical text.
+Verified: backend **191/191**, frontend lint + typecheck + build clean, Playwright **33/33** (falls back to installed Edge when Playwright's Chromium is not downloaded).
