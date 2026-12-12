@@ -160,6 +160,17 @@ KFSGuard/
 
 ---
 
+## 🌐 Live demo
+
+- **App (Vercel):** https://kfsguard-adhipatya.vercel.app
+- **API (Render, Docker):** https://kfsguard-adhipatya.onrender.com/health
+
+The API runs on Render's free plan: after ~15 minutes idle it sleeps, and the first request takes about a minute to wake it. Phone-photo OCR takes ~30 s there (shared CPU).
+
+Deploy setup: `Dockerfile` + `render.yaml` (backend with Tesseract eng+hin and FreeSans for PDF reports; CORS via `KFSGUARD_ALLOWED_ORIGINS`), and the Vercel project `kfsguard-adhipatya` (root `frontend/`, `NEXT_PUBLIC_API_URL` = the Render URL).
+
+---
+
 ## 🚀 Getting Started
 
 ### Prerequisites
