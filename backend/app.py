@@ -504,28 +504,35 @@ def _report_pdf(fields: dict, res: dict, lang: str, filename: str, failed_pages:
     # Devanagari: Mangal ships with Windows (Devanagari coverage); Nirmala if present.
     # System/OFL fonts only - nothing bundled or distributed. Subset embedded by ReportLab.
     font_normal, font_bold = "Helvetica", "Helvetica-Bold"
+    # ReportLab has no per-glyph font fallback, so ONE font must cover both English and
+    # Devanagari. A Devanagari-only font (e.g. Noto Sans Devanagari) renders every English
+    # word invisible - that shipped once on Linux. Each candidate is verified for both scripts.
     candidates = [("C:/Windows/Fonts/mangal.ttf", "Mangal"), ("C:/Windows/Fonts/mangalb.ttf", "Mangal-Bold"),
                   ("C:/Windows/Fonts/Nirmala.ttf", "Nirmala"), ("C:/Windows/Fonts/NirmalaB.ttf", "Nirmala-Bold"),
-                  # Linux (Docker/Render): Debian fonts-noto-core
-                  ("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "NotoDeva"),
-                  ("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", "NotoDeva-Bold")]
+                  # Linux (Docker/Render): GNU FreeFont covers Latin + Devanagari (fonts-freefont-ttf)
+                  ("/usr/share/fonts/truetype/freefont/FreeSans.ttf", "FreeSans"),
+                  ("/usr/share/fonts/truetype/freefont/FreeSansBold.ttf", "FreeSans-Bold")]
+
+    def _covers_both(tt) -> bool:
+        cmap = getattr(getattr(tt, "face", None), "charToGlyph", {}) or {}
+        return all(ord(c) in cmap for c in "Aa1क")
+
     try:
         for path, name in candidates:
             if os.path.isfile(path) and name not in pdfmetrics.getRegisteredFontNames():
                 try:
-                    pdfmetrics.registerFont(TTFont(name, path))
+                    tt = TTFont(name, path)
+                    if _covers_both(tt):
+                        pdfmetrics.registerFont(tt)
+                    else:
+                        log.warning("font %s skipped: lacks Latin or Devanagari glyphs", name)
                 except Exception as e:
                     log.warning("font register failed %s: %s", path, str(e)[:120])
-        if "Nirmala" in pdfmetrics.getRegisteredFontNames():
-            font_normal = "Nirmala"
-            font_bold = "Nirmala-Bold" if "Nirmala-Bold" in pdfmetrics.getRegisteredFontNames() else "Nirmala"
-        elif "Mangal-Bold" in pdfmetrics.getRegisteredFontNames():
-            font_normal, font_bold = "Mangal", "Mangal-Bold"
-        elif "Mangal" in pdfmetrics.getRegisteredFontNames():
-            font_normal, font_bold = "Mangal", "Mangal"
-        elif "NotoDeva" in pdfmetrics.getRegisteredFontNames():
-            font_normal = "NotoDeva"
-            font_bold = "NotoDeva-Bold" if "NotoDeva-Bold" in pdfmetrics.getRegisteredFontNames() else "NotoDeva"
+        reg = pdfmetrics.getRegisteredFontNames()
+        for normal, bold in (("Nirmala", "Nirmala-Bold"), ("Mangal", "Mangal-Bold"), ("FreeSans", "FreeSans-Bold")):
+            if normal in reg:
+                font_normal, font_bold = normal, (bold if bold in reg else normal)
+                break
     except Exception as e:
         log.warning("devanagari font register failed: %s", str(e)[:120])
     buf = io.BytesIO()

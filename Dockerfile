@@ -1,7 +1,7 @@
-# KFSGuard backend (FastAPI) with Tesseract OCR (English + Hindi) and a Devanagari font for Hindi PDF reports.
+# KFSGuard backend (FastAPI) with Tesseract OCR (English + Hindi) and FreeSans (Latin + Devanagari) for PDF reports.
 FROM python:3.13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin tesseract-ocr-osd fonts-noto-core \
+        tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin tesseract-ocr-osd fonts-freefont-ttf \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
