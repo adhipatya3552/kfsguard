@@ -1,0 +1,9 @@
+.git
+.venv
+frontend
+e2e
+**/__pycache__
+**/.pytest_cache
+backend/tessdata
+backend/tests
+*.md

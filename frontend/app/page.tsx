@@ -5,7 +5,8 @@ import Icon from "./Icon";
 import Hero from "./Hero";
 import { checkHi, fieldHi, hindi, letterHi, sampleTitle, summaryHi, type Check, type Translate } from "./language";
 import { correction, warningHi } from "./guidance";
-const API = "http://127.0.0.1:8000";
+// Hosted: set NEXT_PUBLIC_API_URL (e.g. the Render backend). Local dev falls back to the uvicorn default.
+const API = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
 type FVal = { value: any; raw?: any; evidence?: string | null; page?: number | null; confidence?: string; status?: string; needs_review?: boolean; edited?: boolean; confirmed?: boolean; unconfirmed?: boolean; timing?: string; source?: string | null; ocr_conf?: number; disbursal_date?: string | null; ambiguous_rows?: string[] };
 type Fields = Record<string, FVal>;

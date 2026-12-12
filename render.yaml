@@ -1,0 +1,12 @@
+# Render Blueprint: backend API as a Docker web service -> https://kfsguard-adhipatya.onrender.com
+services:
+  - type: web
+    name: kfsguard-adhipatya
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: KFSGUARD_ALLOWED_ORIGINS
+        value: https://kfsguard-adhipatya.vercel.app

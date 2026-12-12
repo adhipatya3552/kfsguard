@@ -14,8 +14,13 @@ from backend.explain import build_explanation, CLARIFICATION_TEMPLATE
 log = logging.getLogger("kfsguard")
 logging.basicConfig(level=logging.INFO)
 app = FastAPI(title="KFSGuard", version="0.3.2")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000", "http://127.0.0.1:3000",
-                   "http://localhost:3100", "http://127.0.0.1:3100"],
+import os as _os
+# Local dev origins + any extra origins for a hosted frontend (comma-separated env var),
+# plus the project's own Vercel URLs (production and preview deployments).
+_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3100", "http://127.0.0.1:3100"] + \
+    [o.strip().rstrip("/") for o in _os.environ.get("KFSGUARD_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=_ORIGINS,
+                   allow_origin_regex=r"https://kfsguard-adhipatya(-[a-z0-9-]+)?\.vercel\.app",
                    allow_methods=["*"], allow_headers=["*"])
 
 ALLOWED = {".pdf", ".jpg", ".jpeg", ".png"}
@@ -500,7 +505,10 @@ def _report_pdf(fields: dict, res: dict, lang: str, filename: str, failed_pages:
     # System/OFL fonts only - nothing bundled or distributed. Subset embedded by ReportLab.
     font_normal, font_bold = "Helvetica", "Helvetica-Bold"
     candidates = [("C:/Windows/Fonts/mangal.ttf", "Mangal"), ("C:/Windows/Fonts/mangalb.ttf", "Mangal-Bold"),
-                  ("C:/Windows/Fonts/Nirmala.ttf", "Nirmala"), ("C:/Windows/Fonts/NirmalaB.ttf", "Nirmala-Bold")]
+                  ("C:/Windows/Fonts/Nirmala.ttf", "Nirmala"), ("C:/Windows/Fonts/NirmalaB.ttf", "Nirmala-Bold"),
+                  # Linux (Docker/Render): Debian fonts-noto-core
+                  ("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf", "NotoDeva"),
+                  ("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf", "NotoDeva-Bold")]
     try:
         for path, name in candidates:
             if os.path.isfile(path) and name not in pdfmetrics.getRegisteredFontNames():
@@ -515,6 +523,9 @@ def _report_pdf(fields: dict, res: dict, lang: str, filename: str, failed_pages:
             font_normal, font_bold = "Mangal", "Mangal-Bold"
         elif "Mangal" in pdfmetrics.getRegisteredFontNames():
             font_normal, font_bold = "Mangal", "Mangal"
+        elif "NotoDeva" in pdfmetrics.getRegisteredFontNames():
+            font_normal = "NotoDeva"
+            font_bold = "NotoDeva-Bold" if "NotoDeva-Bold" in pdfmetrics.getRegisteredFontNames() else "NotoDeva"
     except Exception as e:
         log.warning("devanagari font register failed: %s", str(e)[:120])
     buf = io.BytesIO()
