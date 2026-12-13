@@ -47,7 +47,7 @@ def build_explanation(fields: dict, calc: dict | None, checks: list[dict], lang:
         lines = ["KFSGuard सरल सारांश (केवल दस्तावेज़ के आधार पर):"]
         lines.append(f"- आपको वास्तव में मिलेंगे: ₹{_inr(net)} (स्वीकृत ₹{_inr(sanc) if sanc is not None else '—'})।" if net else "- मिलने वाली राशि दस्तावेज़ में नहीं मिली।")
         lines.append(sched_hi or (f"- आपको चुकाने हैं: ₹{_inr(emi)} x {_num(n)} माह।" if emi and n else "- किस्त विवरण अधूरा है।"))
-        if has_apr: lines.append(f"- हमारी गणना (RBI Annex B तरीका): वार्षिक APR लगभग {calc_apr}%।")
+        if has_apr: lines.append(f"- हमारी गणना (RBI Annex B तरीका): वार्षिक APR लगभग {_num(calc_apr)}%।")
         if disc_apr is not None: lines.append(f"- दस्तावेज़ में लिखा APR: {_num(disc_apr)}%। अंतर हो तो लिखित में पूछें।")
         lines.append(f"- नहीं मिली जानकारी: {', '.join(missing[:4])}।" if missing else "- मुख्य जानकारी मिली।")
         lines.append("अगला कदम: KFS प्रपोजल नंबर, APR शीट और grievance officer का ईमेल लिखित में माँगें। यह कानूनी सलाह नहीं है।")
@@ -55,7 +55,7 @@ def build_explanation(fields: dict, calc: dict | None, checks: list[dict], lang:
     lines = ["KFSGuard plain-English summary (from this document only):"]
     lines.append(f"- You actually receive: Rs {_inr(net)} (sanctioned Rs {_inr(sanc) if sanc is not None else '—'})." if net else "- Net amount not found in document.")
     lines.append(sched_en or (f"- You repay: Rs {_inr(emi)} x {_num(n)} months." if emi and n else "- Repayment schedule incomplete."))
-    if has_apr: lines.append(f"- Our independent APR (RBI Annex B method, monthly IRR x12): ~{calc_apr}%.")
+    if has_apr: lines.append(f"- Our independent APR (RBI Annex B method, monthly IRR x12): ~{_num(calc_apr)}%.")
     if disc_apr is not None: lines.append(f"- Document states APR: {_num(disc_apr)}%. If different, ask lender in writing.")
     lines.append(f"- Missing in document: {', '.join(missing[:4])}." if missing else "- Key fields found.")
     lines.append("Next: ask for KFS proposal no, APR sheet and grievance officer email in writing. Not legal advice; verify at cms.rbi.org.in / sachet / 1930.")

@@ -183,15 +183,15 @@ def check_disclosures(fields: dict, is_digital_loan: bool = True) -> list[dict]:
             add("KFS validity period (pre-agreement thinking time)", "cannot_verify",
                 f"Stated {_fmt(vd)} {_unit(vunit)} - the minimum is {_fmt(minimum)} WORKING days and calendar days are not equivalent "
                 "(3 calendar days do not prove 3 working days). Actual issue dates would be needed to count working days.",
-                "RBI KFS para 5", f"{vd} {vunit}", "ambiguous_timing")
+                "RBI KFS para 5", f"{_fmt(vd)} {vunit}", "ambiguous_timing")
         elif vd >= minimum:
             add("KFS validity period (pre-agreement thinking time)", "found",
                 f"Stated {_fmt(vd)} working days meets the minimum of {_fmt(minimum)} working days for a ~{tenor_days:.0f}-day loan. The lender is bound by these terms if you agree within this period.",
-                "RBI KFS para 5", f"{vd} {vunit}", "positive")
+                "RBI KFS para 5", f"{_fmt(vd)} {vunit}", "positive")
         else:
             add("KFS validity period (pre-agreement thinking time)", "not_found",
                 f"Stated {_fmt(vd)} {_unit(vunit)} appears below minimum {_fmt(minimum)} working days for a ~{tenor_days:.0f}-day loan. Confirm in writing; this reads the document only and is not a compliance verdict.",
-                "RBI KFS para 5", f"{vd} {vunit}", "positive")
+                "RBI KFS para 5", f"{_fmt(vd)} {vunit}", "positive")
 
     add("Recovery agent clause reference", "cannot_verify",
         "Requires full loan agreement clause; not verifiable from KFS excerpt alone.",
@@ -221,11 +221,11 @@ def check_disclosures(fields: dict, is_digital_loan: bool = True) -> list[dict]:
         elif cd <= 0:
             add("Cooling-off exit option (digital loans: Board-set, min 1 day)", "not_found",
                 f"Stated {_fmt(cd)} {cunit} does not meet the 1-day minimum. Confirm in writing; the actual exit process needs bank records.",
-                "DL Directions 8-May-2025 para 10", f"{cd} {cunit}", "positive")
+                "DL Directions 8-May-2025 para 10", f"{_fmt(cd)} {cunit}", "positive")
         else:
             add("Cooling-off exit option (digital loans: Board-set, min 1 day)", "found",
                 f"Stated {_fmt(cd)} {cunit} meets the 1-day minimum. You can exit by repaying the principal and proportionate APR, with no penalty (only a disclosed one-time processing fee may be kept). Paper check only.",
-                "DL Directions 8-May-2025 para 10", f"{cd} {cunit}", "positive")
+                "DL Directions 8-May-2025 para 10", f"{_fmt(cd)} {cunit}", "positive")
         ln, dn3, _ = _present(fields, "lender_name")
         if ln:
             add("Lender name stated (DLA match needs dated snapshot)", "found",

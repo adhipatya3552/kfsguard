@@ -126,7 +126,7 @@ def test_explanation_shows_zero_apr_and_clean_numbers():
     fields = {"net_disbursed_amount": {"value": 24000.0}, "sanctioned_amount": {"value": 24000.0},
               "emi_amount": {"value": 1000.0}, "num_instalments": {"value": 24.0}}
     txt = build_explanation(fields, {"nominal_apr_pct": 0.0}, [], "en")
-    assert "~0.0%" in txt and "Rs 24,000" in txt and "x 24 months" in txt and "24000.0" not in txt
+    assert "~0%" in txt and "0.0%" not in txt and "Rs 24,000" in txt and "x 24 months" in txt and "24000.0" not in txt
 
 
 # --- performance: the optional-AI probe must not tax every request ----------------------
