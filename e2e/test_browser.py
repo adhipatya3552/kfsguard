@@ -131,7 +131,8 @@ def main():
         page.wait_for_selector('html[lang="en"]')
         check("F language preserves loaded values", page.locator("#net_disbursed_amount").input_value() == "47000")
         # G: AI controls honest when Ollama absent
-        check("G AI toggle present", page.locator("text=Use local AI-assisted").count() > 0)
+        check("G AI switch hidden when no local AI exists", page.locator("text=Use local AI-assisted").count() == 0)
+        check("G language has one control (navbar)", page.locator('button[aria-pressed]:has-text("हिंदी")').count() == 1)
         check("G AI unavailable stated", "unavailable" in page.content().lower())
 
         ctx.set_offline(False)

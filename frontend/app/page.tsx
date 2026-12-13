@@ -357,17 +357,13 @@ export default function Page() {
             <span>{t("Digital loan rules", "डिजिटल लोन के नियम")}<small>{t("Include checks for digital lenders.", "डिजिटल ऋणदाताओं के नियम भी जाँचें।")}</small></span>
             <input type="checkbox" disabled={loading} checked={digital} onChange={e => { setDigital(e.target.checked); if (fields) markStale(); }} />
           </label>
-          <label className="setting">
+          {/* Shown only when a local install detects the Ollama companion on this computer;
+              on the public site it could never be enabled, so it is not shown at all. */}
+          {canAssist && (<label className="setting">
             <span>{t("Use local AI-assisted extraction", "जानकारी निकालने में स्थानीय AI की मदद लें")}<small>{t("Optional on local installations. Sends the document to the companion on this computer for Ollama suggestions.", "स्थानीय इंस्टॉलेशन में यह विकल्प दस्तावेज़ इसी कंप्यूटर पर Ollama के सुझावों के लिए भेजता है।")}</small></span>
-            <input type="checkbox" disabled={!canAssist || loading} checked={useAI} onChange={e => setUseAI(e.target.checked)} />
-          </label>
-          <div className="setting">
-            <span>{t("Report language", "रिपोर्ट की भाषा")}<small>{t("Changes the site, summary and PDF.", "वेबसाइट, सारांश और PDF की भाषा बदलें।")}</small></span>
-            <div className="lang" role="group" aria-label={t("Report language", "रिपोर्ट की भाषा")}>
-              <button aria-pressed={lang === "en"} aria-label="English" onClick={() => chooseLanguage("en")}>EN</button>
-              <button aria-pressed={lang === "hi"} aria-label="हिंदी" lang="hi" onClick={() => chooseLanguage("hi")}>हिंदी</button>
-            </div>
-          </div>
+            <input type="checkbox" disabled={loading} checked={useAI} onChange={e => setUseAI(e.target.checked)} />
+          </label>)}
+          {/* Language is switched from the EN / हिंदी control in the navbar (site, summary and PDF). */}
           <div id="privacy" className="privacy" tabIndex={-1}>
             <div role="status" className="readiness">
               {preparation === "ready" ? <span className="ready">{t("Ready offline in this tab", "इस टैब में ऑफ़लाइन इस्तेमाल के लिए तैयार")}</span>
