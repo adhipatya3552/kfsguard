@@ -371,3 +371,13 @@ pre:lang(hi) { font-family: Mukta, sans-serif; font-size: 18px; }
 /* Technical diagnostics are available but out of the way */
 .notice .diagnostic { margin-top: 6px; }
 .notice .diagnostic summary { cursor: pointer; font-size: 12.5px; opacity: .8; }
+
+/* A new document is being read: the previous results stay visible but clearly out of date. */
+#results.is-reading > :not(.reading-note) { opacity: .38; filter: grayscale(.5); pointer-events: none; user-select: none; transition: opacity .25s var(--ease), filter .25s var(--ease); }
+.reading-note span { display: block; margin-top: 4px; font-weight: 400; color: var(--muted); }
+.stale-note { margin: 10px 0 12px; }
+.report-hint { margin: 10px 0 0; }
+.linklike { padding: 0; border: 0; background: none; color: var(--violet); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.linklike:disabled { color: var(--muted); cursor: default; }
+.linklike:focus-visible { outline: 3px solid var(--violet); outline-offset: 2px; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { #results.is-reading > :not(.reading-note) { transition: none; } }

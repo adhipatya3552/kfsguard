@@ -107,6 +107,8 @@ export default function Page() {
 
   const [dragging, setDragging] = useState(false);
   const [compareError, setCompareError] = useState("");
+  // Name of the document being read right now; the previous results are dimmed until it finishes.
+  const [reading, setReading] = useState("");
   const progressRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = document.documentElement;
@@ -144,10 +146,14 @@ export default function Page() {
     return () => { mounted = false; };
   }, []);
 
-  function closeComparison() { setCompare({ a: null, b: null }); setCompareError(""); }
+  function closeComparison(returnFocus = false) {
+    setCompare({ a: null, b: null }); setCompareError("");
+    // The close button disappears with the card, so hand keyboard focus to the button that reopens it.
+    if (returnFocus) requestAnimationFrame(() => document.getElementById("compare-btn")?.focus());
+  }
 
   async function analyzeBlob(blob: Blob, name: string) {
-    setLoading(true);
+    setLoading(true); setReading(name);
     setFailure("");
     // A new document replaces the A-vs-B comparison so the page shows only what was just opened.
     closeComparison();
@@ -164,17 +170,17 @@ export default function Page() {
       const msg = String(e && e.message || e);
       setFailure(`Could not analyse ${name}: ${msg.slice(0, 250)}`);
     }
-    setLoading(false);
+    setLoading(false); setReading("");
     setReveal(n => n + 1);
   }
 
   async function loadSample(name: string) {
     if (!name) return;
-    setSel(name); setLoading(true); setFailure("");
+    setSel(name); setLoading(true); setReading(name); setFailure("");
     try {
       const tools = await localTools();
       await analyzeBlob(tools.sample(name), name);
-    } catch (e: any) { setLoading(false); setSel(""); setFailure(String(e && e.message || e).slice(0, 300)); setReveal(n => n + 1); }
+    } catch (e: any) { setLoading(false); setReading(""); setSel(""); setFailure(String(e && e.message || e).slice(0, 300)); setReveal(n => n + 1); }
   }
 
   async function uploadFile(f: File) { setSel(""); analyzeBlob(f, f.name); }
@@ -330,7 +336,7 @@ export default function Page() {
       </div>
     </nav>
     <main id="top">
-    <Hero t={t} loading={loading} onSample={() => loadSample("offer_A_fee_heavy.pdf")} onCompare={showComparison} comparing={comparing} />
+    <Hero t={t} loading={loading} onSample={() => loadSample("offer_A_fee_heavy.pdf")} onCompare={showComparison} comparing={comparing} busy={loading} />
     <section className="container workbench" id="workbench" aria-labelledby="workbench-title">
       <div className="section-head" data-reveal>
         <h2 id="workbench-title">{t("Loan workbench", "लोन की जाँच")}</h2>
@@ -340,25 +346,25 @@ export default function Page() {
         <div className="source">
           <h3><Icon name="file"/> {t("Loan document", "लोन का दस्तावेज़")}</h3>
           <label className={`drop${dragging ? " dragging" : ""}`}
-            onDragOver={e => { e.preventDefault(); if (!loading) setDragging(true); }}
+            onDragOver={e => { e.preventDefault(); if (!loading && !comparing) setDragging(true); }}
             onDragLeave={() => setDragging(false)}
-            onDrop={e => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files?.[0]; if (f && !loading) uploadFile(f); }}>
-            <input type="file" aria-label={t("Upload KFS document", "KFS दस्तावेज़ अपलोड करें")} accept=".pdf,.jpg,.jpeg,.png" disabled={loading} onChange={e => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ""; }} />
+            onDrop={e => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files?.[0]; if (f && !loading && !comparing) uploadFile(f); }}>
+            <input type="file" aria-label={t("Upload KFS document", "KFS दस्तावेज़ अपलोड करें")} accept=".pdf,.jpg,.jpeg,.png" disabled={loading || comparing} onChange={e => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ""; }} />
             <span className="folder" aria-hidden="true"><i/><i/><Icon name="up"/></span>
-            <strong>{dragging ? t("Drop to analyse", "जाँचने के लिए छोड़ें") : fileName || t("Drop your KFS here", "अपना KFS यहाँ छोड़ें")}</strong>
-            <span className="small">{fileName ? (sel === fileName ? t("Synthetic sample", "काल्पनिक नमूना") : t("Selected document", "चुना हुआ दस्तावेज़")) + t(" · Drop another file to replace", " · बदलने के लिए दूसरी फ़ाइल छोड़ें") : t("PDF, JPG or PNG · Up to 10 MB", "PDF, JPG या PNG · अधिकतम 10 MB")}</span>
+            <strong>{dragging ? t("Drop to analyse", "जाँचने के लिए छोड़ें") : reading || fileName || t("Drop your KFS here", "अपना KFS यहाँ छोड़ें")}</strong>
+            <span className="small">{reading ? t("Reading on this device…", "इसी डिवाइस पर पढ़ा जा रहा है…") : fileName ? (sel === fileName ? t("Synthetic sample", "काल्पनिक नमूना") : t("Selected document", "चुना हुआ दस्तावेज़")) + t(" · Drop another file to replace", " · बदलने के लिए दूसरी फ़ाइल छोड़ें") : t("PDF, JPG or PNG · Up to 10 MB", "PDF, JPG या PNG · अधिकतम 10 MB")}</span>
             <span className="browse">{fileName ? t("Change document", "दस्तावेज़ बदलें") : t("Browse files", "फ़ाइल चुनें")}</span>
           </label>
           <div className="sample-row">
             <div className="select-box">
               <Icon name="archive" />
-              <select aria-label={t("Synthetic KFS sample", "काल्पनिक KFS नमूना")} value={sel} onChange={e => loadSample(e.target.value)} disabled={loading}>
+              <select aria-label={t("Synthetic KFS sample", "काल्पनिक KFS नमूना")} value={sel} onChange={e => loadSample(e.target.value)} disabled={loading || comparing}>
                 <option value="">{t("Try a sample KFS", "KFS का नमूना चुनें")}</option>
                 {samples.map(s => <option key={s} value={s}>{sampleTitle(s, t)}</option>)}
               </select>
               <Icon name="chevron" />
             </div>
-            <button className="btn secondary" onClick={showComparison} disabled={comparing}><Icon name="compare"/>{comparing ? t("Comparing…", "तुलना जारी है…") : t("Compare A vs B", "A और B की तुलना करें")}</button>
+            <button id="compare-btn" className="btn secondary" onClick={showComparison} disabled={comparing || loading}><Icon name="compare"/>{comparing ? t("Comparing…", "तुलना जारी है…") : t("Compare A vs B", "A और B की तुलना करें")}</button>
           </div>
         </div>
         <div className="options">
@@ -390,10 +396,10 @@ export default function Page() {
           </div>
         </div>
       </div>
-      {loading && <p className="notice busy" role="status">{t("Processing locally…", "इसी डिवाइस पर जाँच जारी है…")}</p>}
+      {loading && !reading && <p className="notice busy" role="status">{t("Processing locally…", "इसी डिवाइस पर जाँच जारी है…")}</p>}
       {compareError && <p id="compare" className="notice err" role="alert">{t(compareError, "ऑफ़र की तुलना नहीं हो सकी। ऑफ़लाइन टूल लोड होने पर फिर कोशिश करें।")}</p>}
       {compare.a && compare.b && (<section className="card comparison" id="compare">
-        <button type="button" className="close-compare" onClick={closeComparison} aria-label={t("Close comparison", "तुलना बंद करें")} title={t("Close comparison", "तुलना बंद करें")}>×</button>
+        <button type="button" className="close-compare" onClick={() => closeComparison(true)} aria-label={t("Close comparison", "तुलना बंद करें")} title={t("Close comparison", "तुलना बंद करें")}>×</button>
         <h3>{t("Offer A vs Offer B", "ऑफ़र A और B की तुलना")}</h3>
         <p>{t("Both samples have the same ₹50,000 loan and 24 EMIs of ₹2,496.21.", "दोनों नमूनों में ₹50,000 का लोन है और ₹2,496.21 की 24 किस्तें हैं।")}</p>
         <div className="grid2">
@@ -403,7 +409,9 @@ export default function Page() {
         <p>{t("Offer A costs about 6.5 percentage points more in APR. Both use the RBI Annex B method (monthly IRR × 12). Effective rates are for reference.", "ऑफ़र A का APR लगभग 6.5 प्रतिशत अंक अधिक है। दोनों की गणना RBI के अनुलग्नक B (मासिक IRR × 12) से हुई है। प्रभावी दर सिर्फ़ जानकारी के लिए है।")}</p>
       </section>)}
 
-      <section id="results" tabIndex={-1} aria-label={t("Results", "परिणाम")}>
+      <section id="results" tabIndex={-1} aria-label={t("Results", "परिणाम")} aria-busy={Boolean(reading)} className={reading && fields ? "is-reading" : undefined}>
+      {reading && <p className="notice busy reading-note" role="status">{t(`Reading ${reading} on this device…`, `${reading} इसी डिवाइस पर पढ़ा जा रहा है…`)}
+        {fields && <span>{t(" The figures below are from the previous document.", " नीचे के आँकड़े पिछले दस्तावेज़ के हैं।")}</span>}</p>}
       {failure && <div className="notice err" role="alert">
         {t(failure, /Report failed/.test(failure) ? "रिपोर्ट नहीं बनी। आँकड़े जाँचकर फिर कोशिश करें।" :
           /over 10 MB/.test(failure) ? "10 MB तक की फ़ाइल चुनें।" :
@@ -517,9 +525,12 @@ export default function Page() {
 
       <div tabIndex={-1} id="summary" className="card summary" data-reveal>
         <h3><Icon name="file"/> {t("Explanation (English)", "सरल सारांश (हिंदी)")}</h3>
+        {stale && <p className="notice warn stale-note">{t("This explanation is for the figures before your edits. Recalculate to update it.", "यह सारांश आपके बदलाव से पहले के आँकड़ों का है। इसे अपडेट करने के लिए फिर से गणना करें।")}</p>}
         <pre lang={lang}>{lang === "en" ? (expEn || "Load a document.") : (summaryHi(expHi) || "दस्तावेज़ लोड करें।")}</pre>
         {letter && (<><h4>{t("Clarification letter", "स्पष्टीकरण के लिए पत्र")}</h4><p className="small">{t("Copy this letter to contact your lender. KFSGuard never sends it.", "ऋणदाता से संपर्क करने के लिए इस पत्र को कॉपी करें। KFSGuard इसे नहीं भेजता।")}</p><pre>{t(letter, letterHi(String(v("kfs_proposal_no"))))}</pre>
-          <button className="btn primary" onClick={downloadReport} disabled={!fields || !calc || stale || loading}><Icon name="download"/> {t("Download PDF report (current edited data)", "मौजूदा आँकड़ों की PDF रिपोर्ट डाउनलोड करें")}</button></>)}
+          <button className="btn primary" onClick={downloadReport} disabled={!fields || !calc || stale || loading} aria-describedby={stale || !calc ? "report-hint" : undefined}><Icon name="download"/> {t("Download PDF report (current edited data)", "मौजूदा आँकड़ों की PDF रिपोर्ट डाउनलोड करें")}</button>
+          {stale ? <p id="report-hint" className="small report-hint">{t("Recalculate first so the report matches your edits.", "पहले फिर से गणना करें, ताकि रिपोर्ट आपके बदलावों से मेल खाए।")} <button type="button" className="linklike" onClick={recalc} disabled={loading}>{t("Recalculate APR", "फिर से APR निकालें")}</button></p>
+            : !calc && <p id="report-hint" className="small report-hint">{t("The APR could not be calculated yet. Fix the flagged figure above to create a report.", "APR अभी नहीं निकल सका। रिपोर्ट बनाने के लिए ऊपर चिह्नित आँकड़ा ठीक करें।")}{fix && <> <a href={`#${fix.id}`}>{t("Go to correction", "सुधार करें")}</a></>}</p>}</>)}
       </div>
       </>}
       </section>

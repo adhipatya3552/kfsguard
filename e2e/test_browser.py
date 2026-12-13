@@ -214,6 +214,32 @@ def main():
         check("Q comparison keeps the loaded result", "19.26%" in res())
         page.click("#compare .close-compare")
         check("Q close button removes the comparison", page.locator("#compare").count() == 0 and "19.26%" in res())
+        check("R focus returns to the Compare button after closing", page.evaluate("document.activeElement.id") == "compare-btn")
+        # R: one action at a time, and the previous result is visibly out of date while a new one is read
+        page.select_option("select", "offer_G_scanned_copy_of_A.pdf")
+        page.wait_for_selector("#results.is-reading", timeout=5000)
+        check("R compare buttons wait while a document is read",
+              page.locator("#compare-btn").is_disabled() and page.locator(".compare-link").is_disabled())
+        check("R previous result dimmed and labelled while reading",
+              "offer_G_scanned_copy_of_A.pdf" in page.inner_text(".reading-note") and "previous document" in page.inner_text(".reading-note")
+              and page.get_attribute("#results", "aria-busy") == "true")
+        page.wait_for_selector("#results:not(.is-reading)", timeout=120000)
+        check("R new result replaces the dim state", "24.48%" in res() and page.locator(".reading-note").count() == 0)
+        page.click("#compare-btn")
+        check("R document controls wait while comparing",
+              page.locator("select").first.is_disabled() and page.locator("input[type=file]").is_disabled())
+        page.wait_for_selector("#compare .apr-hero.alt", timeout=60000)
+        page.click("#compare .close-compare")
+        page.get_by_label("Sanctioned Rs").fill("50000.00")  # same amount, retyped: marks the result stale but stays valid
+        check("R stale report explains itself", "Recalculate first" in page.inner_text("#report-hint")
+              and page.locator(".stale-note").is_visible() and page.locator("button:has-text('Download PDF report')").is_disabled())
+        page.click("#report-hint .linklike")
+        page.wait_for_selector("#report-hint", state="detached", timeout=20000)
+        check("R hint's Recalculate enables the report", page.locator("button:has-text('Download PDF report')").is_enabled()
+              and page.locator(".stale-note").count() == 0)
+        page.select_option("select", "offer_E_incomplete_schedule.pdf")
+        page.wait_for_selector(".notice.err[role=alert]", timeout=60000)
+        check("R refused APR says why the report is unavailable", "could not be calculated" in page.inner_text("#report-hint"))
         ctx.set_offline(False)
         page.wait_for_timeout(1000)
         check("No requests during OCR or on reconnect", not requests, str(requests))

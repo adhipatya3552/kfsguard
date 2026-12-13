@@ -3,8 +3,8 @@ import { useRef } from "react";
 import type { Translate } from "./language";
 import Icon from "./Icon";
 
-export default function Hero({ onCompare, comparing, onSample, loading, t }: {
-  onCompare: () => void; comparing: boolean; onSample: () => void; loading: boolean; t: Translate;
+export default function Hero({ onCompare, comparing, onSample, loading, busy, t }: {
+  onCompare: () => void; comparing: boolean; onSample: () => void; loading: boolean; busy: boolean; t: Translate;
 }) {
   const stage = useRef<HTMLDivElement>(null);
 
@@ -26,10 +26,10 @@ export default function Hero({ onCompare, comparing, onSample, loading, t }: {
           <p className="lede">{t("An upfront fee can change the cost of a loan. Check your Key Facts Statement (KFS) to see the annual percentage rate you actually pay.", "शुरुआत में कटने वाली फ़ीस लोन की लागत बढ़ा सकती है। अपने लोन का मुख्य तथ्य विवरण (KFS) जाँचें और शुल्क सहित वार्षिक दर (APR) जानें।")}</p>
           <div className="cta-row">
             <a className="btn primary" href="#workbench">{t("Check a loan", "लोन जाँचें")} <Icon name="down" /></a>
-            <button className="btn secondary" onClick={onSample} disabled={loading}>
+            <button className="btn secondary" onClick={onSample} disabled={loading || comparing}>
               <Icon name="play" />{loading ? t("Processing…", "जाँच जारी है…") : t("Try a sample", "नमूना आज़माएँ")}</button>
           </div>
-          <button className="compare-link" onClick={onCompare} disabled={comparing}>
+          <button className="compare-link" onClick={onCompare} disabled={comparing || busy}>
             <Icon name="compare" />{comparing ? t("Comparing…", "तुलना जारी है…") : t("Compare two offers", "दोनों ऑफ़र की तुलना करें")}</button>
         </div>
         <div className="stage" ref={stage} role="img" aria-label={t("Synthetic Offer A. An 18% interest rate with a ₹3,000 deduction on ₹50,000 results in 24.48% APR.", "नमूना A। ₹50,000 के लोन पर 18% ब्याज और ₹3,000 की कटौती से APR 24.48% है।")}>
