@@ -240,6 +240,15 @@ def main():
         page.select_option("select", "offer_E_incomplete_schedule.pdf")
         page.wait_for_selector(".notice.err[role=alert]", timeout=60000)
         check("R refused APR says why the report is unavailable", "could not be calculated" in page.inner_text("#report-hint"))
+        check("R correction link looks like a link",
+              page.eval_on_selector("#report-hint a", "a => getComputedStyle(a).textDecorationLine") == "underline")
+        page.click('.nav button[lang="hi"]')
+        page.wait_for_selector('html[lang="hi"]')
+        stxt = page.inner_text("#summary")
+        check("R Hindi summary and letter have no English leftovers",
+              "Tenure" not in stxt and "लोन की अवधि" in stxt and "[प्रस्ताव संख्या]" in stxt and "प्रस्ताव — " not in stxt)
+        page.click('.nav button[lang="en"]')
+        page.wait_for_selector('html[lang="en"]')
         ctx.set_offline(False)
         page.wait_for_timeout(1000)
         check("No requests during OCR or on reconnect", not requests, str(requests))

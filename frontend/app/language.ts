@@ -49,7 +49,9 @@ export function sampleTitle(file: string, t: Translate) {
 export function summaryHi(summary: string) {
   return Object.entries(terms).reduce((s, [key, value]) =>
     key.length > 8 ? s.replaceAll(key, value) : s, summary)
-    .replaceAll("grievance officer", "शिकायत अधिकारी").replaceAll("Annex B", "अनुलग्नक B");
+    .replaceAll("grievance officer", "शिकायत अधिकारी").replaceAll("Annex B", "अनुलग्नक B")
+    // Short terms are skipped above to avoid partial-word swaps; translate this one as a whole word.
+    .replace(/\bTenure\b/g, terms.Tenure);
 }
 
 export function letterHi(proposal: string) {
