@@ -3,6 +3,8 @@
   "version": "0.3.2",
   "private": true,
   "scripts": {
+    "predev": "node local/prepare.mjs",
+    "prebuild": "node local/prepare.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -15,9 +17,15 @@
     "@fontsource/instrument-serif": "^5.3.1",
     "@fontsource/mukta": "^5.3.1",
     "@tabler/icons-react": "^3.57.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/hin": "^1.0.0",
     "next": "16.4.6",
+    "pdfjs-dist": "^5.4.624",
+    "pdfmake": "^0.2.20",
+    "pyodide": "^0.29.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "tesseract.js": "^6.0.1"
   },
   "devDependencies": {
     "@types/node": "22.10.2",

@@ -1,8 +1,23 @@
 """Extraction tests: 5 samples, EMI fix, zero vs missing, evidence/page, no invented values."""
 import os
-from backend.extraction import extract_fields
+from backend.extraction import extract_fields, extract_pages
 
 S = os.path.join(os.path.dirname(__file__), "..", "samples")
+
+
+def test_ocr_count_requires_one_label_and_emi_evidence_on_same_page():
+    def count(text, mode="scanned-ocr"):
+        return extract_pages([(1, text)], [{"page": 1, "mode": mode}])["num_instalments"]
+
+    for label in ["Number of EMls: 24", "Number of EMs: 24"]:
+        text = label + "\nEMI amount: Rs 2496.21"
+        field = count(text)
+        assert field["value"] == 24 and field["source"] == "ocr" and field["needs_review"]
+        assert field["evidence"] == label
+        assert count(label)["value"] is None
+        assert count(text, "text")["value"] is None
+        assert count(text + "\nNumber of EMs: 36")["value"] is None
+        assert count(text.replace("24\n", "24.5\n"))["value"] is None
 
 def _load(name):
     with open(os.path.join(S, name), "rb") as f:

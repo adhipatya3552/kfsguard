@@ -1,5 +1,5 @@
 """KFSGuard browser E2E (Playwright + free Chromium headless shell).
-Run: backend on :8000, frontend production on :3100, then:
+Run: frontend production on :3100, then:
   .venv/Scripts/python e2e/test_browser.py
 Covers Report: A (Offer A 24.48) / B (Offer B 18.0) / C (edit 46000->26.77 + PDF) /
 D (Offer E refuses) / E (unknown fee blocks) / F (EN+HI reports) / G (AI unavailable honesty).
@@ -32,7 +32,15 @@ def main():
         page = ctx.new_page()
         page.goto(BASE, wait_until="networkidle")
         check("app loads", "KFSGuard" in page.title() or "Know Your Loan" in page.content())
-        # Samples load async from /samples; wait for real options
+        # Tools, models, fonts and samples must all be present before disconnecting.
+        page.on("pageerror", lambda exc: print("Browser error:", str(exc)[:220]))
+        page.wait_for_selector("#privacy .ready", timeout=60000)
+        requests = []
+        def record(req):
+            if req.url.startswith(("http:", "https:")):
+                requests.append((req.method, req.url))
+        ctx.on("request", record)
+        ctx.set_offline(True)
         page.wait_for_function("() => document.querySelectorAll('select option').length > 1", timeout=20000)
 
         # A: the primary borrower action and the one-click demo coexist
@@ -126,9 +134,16 @@ def main():
         check("G AI toggle present", page.locator("text=Use local AI-assisted").count() > 0)
         check("G AI unavailable stated", "unavailable" in page.content().lower())
 
+        ctx.set_offline(False)
+        page.wait_for_timeout(1000)
+        check("No requests during analysis or on reconnect", not requests, str(requests))
+        ctx.remove_listener("request", record)
         # H: pre-finale hardening (2026-11-29)
         page.goto(BASE, wait_until="networkidle")
         page.wait_for_function("() => document.querySelectorAll('select option').length > 1", timeout=20000)
+        requests.clear()
+        ctx.on("request", record)
+        ctx.set_offline(True)
         check("H dropdown starts on placeholder (picking Offer A is a real change)",
               page.eval_on_selector("select", "s => s.value") == "")
         page.select_option("select", "offer_A_fee_heavy.pdf")
@@ -185,11 +200,20 @@ def main():
         check("J phone photo -> 18% with values matching Offer B",
               "18%" in hero() and page.get_by_label("Sanctioned Rs").input_value() == "50000")
 
+        page.click(".compare-link")
+        page.wait_for_selector("#compare .apr-hero.alt")
+        check("Offline A/B comparison", "24.48%" in page.inner_text("#compare") and "18%" in page.inner_text("#compare"))
+        ctx.set_offline(False)
+        page.wait_for_timeout(1000)
+        check("No requests during OCR or on reconnect", not requests, str(requests))
+        ctx.remove_listener("request", record)
         # K: mobile language persistence and the clean-result path
         page.set_viewport_size({"width": 375, "height": 812})
         page.click('.nav button[lang="hi"]')
         page.reload(wait_until="networkidle")
         page.wait_for_selector('html[lang="hi"]')
+        page.wait_for_selector("#privacy .ready", timeout=60000)
+        ctx.set_offline(True)
         page.click(".hero .secondary")
         page.wait_for_selector(".receipt .reason")
         check("K Hindi mobile result fits", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
@@ -203,6 +227,20 @@ def main():
         page.click("a.next")
         check("K report is next after review", page.evaluate("document.activeElement.id === 'summary'"))
         check("K English mobile result fits", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+        # P: the browser itself enforces "documents never leave the device" (Content-Security-Policy)
+        ctx.set_offline(False)
+        csp = page.goto(BASE, wait_until="networkidle").headers.get("content-security-policy", "")
+        connect = next((d.strip() for d in csp.split(";") if d.strip().startswith("connect-src")), "")
+        check("P CSP limits connections to this site and this computer",
+              connect.split()[1:] and all(s in ("'self'", "http://127.0.0.1:8000", "http://localhost:8000") for s in connect.split()[1:]), csp)
+        blocked = page.evaluate("""async () => {
+            const seen = new Promise(r => document.addEventListener('securitypolicyviolation', e => r(e.violatedDirective), { once: true }));
+            let sent = true;
+            try { await fetch('https://example.com/upload', { method: 'POST', body: 'test' }); } catch { sent = false; }
+            return { sent, directive: await Promise.race([seen, new Promise(r => setTimeout(() => r(null), 3000))]) };
+        }""")
+        check("P browser blocks an upload to an outside server", not blocked["sent"] and (blocked["directive"] or "").startswith("connect-src"), str(blocked))
         browser.close()
 
     failed = [n for n, ok, _ in CHECKS if not ok]

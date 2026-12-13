@@ -330,6 +330,11 @@ TIMING_QUESTION = {
 
 def extract_fields(filename: str, data: bytes) -> dict:
     pages, page_info = get_pages(filename, data)
+    return extract_pages(pages, page_info)
+
+
+def extract_pages(pages: list[tuple[int, str]], page_info: list[dict]) -> dict:
+    """Apply the same evidence rules to text from native and browser document readers."""
     F: dict = {}
     F["lender_name"] = _field(pages, [r"(?:lender|bank|nbfc|finance)[\s:]*([A-Za-z][A-Za-z0-9 .&()\-]{2,60})"])
     CUR = r"(?:Rs\.?|₹|INR)\s?"
@@ -341,6 +346,15 @@ def extract_fields(filename: str, data: bytes) -> dict:
     F["loan_tenure_months"] = _field(pages, [rf"(?:tenure|loan term|loan tenure)[^0-9]{{0,25}}({NUM})\s?(?:months|month|mo)\b"], True)
     F["emi_amount"] = _field(pages, [rf"emi amount[^\n₹]{{0,40}}?{CUR}{NUM}", rf"emi amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"instalment amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"\bemi\b\s*:\s*₹\s?{NUM}"], True)
     F["num_instalments"] = _field(pages, [rf"(?:number of|no\.? of)[^0-9]{{0,40}}(?:emis|epis|instalments)[^0-9]{{0,25}}({NUM})"], True)
+    # OCR sometimes drops the capital I in EMIs or reads it as a lowercase L.
+    # Require an EMI amount on the same scan and keep the original evidence.
+    if F["num_instalments"]["value"] is None and F["emi_amount"]["value"] is not None:
+        emi_page = F["emi_amount"]["page"]
+        if any(p["page"] == emi_page and "ocr" in p["mode"] for p in page_info):
+            scanned = [(n, text) for n, text in pages if n == emi_page]
+            label = r"(?m)^[ \t]*Number of EMl?s[ \t]*:[ \t]*(\d{1,3})[ \t]*$"
+            if sum(len(re.findall(label, text, re.IGNORECASE)) for _, text in scanned) == 1:
+                F["num_instalments"] = _field(scanned, [label], True)
     F["processing_fee"] = _field(pages, [rf"processing fee[^\n₹]{{0,40}}?{CUR}{NUM}", rf"processing fee[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
     F["other_charges_re"] = _field(pages, [rf"other charges[^\n₹]{{0,40}}?{CUR}{NUM}", rf"other charges[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
     F["third_party_charges"] = _field(pages, [rf"third[- ]party[^0-9₹]{{0,40}}₹?\s?{NUM}", rf"insurance (?:charges?)?[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)

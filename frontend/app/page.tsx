@@ -5,13 +5,15 @@ import Icon from "./Icon";
 import Hero from "./Hero";
 import { checkHi, fieldHi, hindi, letterHi, sampleTitle, summaryHi, type Check, type Translate } from "./language";
 import { correction, warningHi } from "./guidance";
-// Hosted: set NEXT_PUBLIC_API_URL (e.g. the Render backend). Local dev falls back to the uvicorn default.
-const API = (process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+import { localTools, type Analysis, type Calc, type Fields, type FVal } from "./localTools";
+import { makeReport } from "./report";
 
-type FVal = { value: any; raw?: any; evidence?: string | null; page?: number | null; confidence?: string; status?: string; needs_review?: boolean; edited?: boolean; confirmed?: boolean; unconfirmed?: boolean; timing?: string; source?: string | null; ocr_conf?: number; disbursal_date?: string | null; ambiguous_rows?: string[] };
-type Fields = Record<string, FVal>;
-type Calc = { nominal_apr_pct: number; effective_apr_pct: number; total_repayable: number; apr_difference_pp?: number; scope?: string; method?: string; schedule_rows?: number };
-
+// Only the explicit, optional AI integration on a locally served installation
+// can contact the companion service. The public site always uses the browser.
+const companion = "http://127.0.0.1:8000";
+function localInstallation() {
+  return ["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname);
+}
 
 const EDITABLE: [string, string][] = [
   ["Sanctioned Rs", "sanctioned_amount"], ["Net received Rs", "net_disbursed_amount"],
@@ -42,7 +44,16 @@ function parseAmount(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
+async function assistedAnalysis(file: Blob, name: string, digital: boolean): Promise<Analysis> {
+  if (!localInstallation()) throw new Error("AI assistance requires a local installation.");
+  const body = new FormData();
+  body.append("file", file, name);
+  const response = await fetch(`${companion}/analyze?is_digital_loan=${digital}&use_ai=true`, {
+    method: "POST", body, redirect: "error",
+  });
+  if (!response.ok) throw await apiError(response);
+  return response.json();
+}
 
 export default function Page() {
   const [samples, setSamples] = useState<string[]>([]);
@@ -83,8 +94,8 @@ export default function Page() {
   const [loading, setLoading] = useState(false);
   const [stale, setStale] = useState(false);
   const [aiLabel, setAiLabel] = useState("");
-  const [aiAvail, setAiAvail] = useState<{ available: boolean; models: string[]; hint: string }>({ available: false, models: [], hint: "" });
-  const [ocrAvail, setOcrAvail] = useState<{ available: boolean; langs: string[]; hint: string }>({ available: false, langs: [], hint: "" });
+  const [preparation, setPreparation] = useState<"loading" | "ready" | "failed">("loading");
+  const [canAssist, setCanAssist] = useState(false);
   const [useAI, setUseAI] = useState(false);
   const [upfront, setUpfront] = useState("0");
   const [monthly, setMonthly] = useState("0");
@@ -118,36 +129,36 @@ export default function Page() {
     return () => { window.removeEventListener("scroll", onScroll); io.disconnect(); mo.disconnect(); root.classList.remove("reveal-ready"); };
   }, []);
 
-  useEffect(() => { fetch(`${API}/samples`).then(r => r.json()).then(j => {
-    if (j.samples?.length) setSamples(j.samples);
-  }).catch(() => {}); }, []);
-
-  useEffect(() => { fetch(`${API}/health`).then(r => r.json()).then(j => {
-    if (j.ollama) setAiAvail(j.ollama);
-    if (j.tesseract) setOcrAvail(j.tesseract);
-  }).catch(() => {}); }, []);
+  useEffect(() => {
+    let mounted = true;
+    localTools().then(tools => {
+      if (!mounted) return;
+      setSamples(tools.names);
+      setPreparation("ready");
+    }).catch(() => { if (mounted) setPreparation("failed"); });
+    if (localInstallation()) {
+      fetch(companion + "/health", { redirect: "error" }).then(r => r.json()).then(status => {
+        if (mounted) setCanAssist(Boolean(status.ollama?.available && status.ollama?.models?.length));
+      }).catch(() => { /* The local companion is optional. */ });
+    }
+    return () => { mounted = false; };
+  }, []);
 
   async function analyzeBlob(blob: Blob, name: string) {
-    setLoading(true); setFailure("");
-    const ext = (name.split(".").pop() || "").toLowerCase();
-    const fd = new FormData(); fd.append("file", new File([blob], name, { type: blob.type || MIME[ext] || "application/octet-stream" }));
+    setLoading(true);
+    setFailure("");
     try {
-      const r = await fetch(`${API}/analyze?is_digital_loan=${digital}&use_ai=${useAI}`, { method: "POST", body: fd });
-      if (!r.ok) throw await apiError(r);
-      const j = await r.json();
-      if (!j.fields) throw new Error("Unexpected API response (no fields). Backend may be outdated - restart it.");
+      const j = useAI ? await assistedAnalysis(blob, name, digital) : await (await localTools()).analyze(blob, name, digital);
       // A new document starts clean: cashflow inputs and partial-risk consent belonged to the previous one.
       setUpfront("0"); setMonthly("0"); setAckPartial(false);
       setFields(j.fields); setCalc(j.calculation); setCalcErr(j.calculation_error || null);
       setCalcWarn(j.calculation_warning || null);
       setChecks(j.disclosures); setExpEn(j.explanation_en); setExpHi(j.explanation_hi); setLetter(j.clarification_letter);
-      setAiLabel(j.ai_label || ""); setPagesInfo(j.pages || []); setOcrWarn(j.ocr_warning || null);
+      setAiLabel(j.ai_label || "On-device extraction"); setPagesInfo(j.pages || []); setOcrWarn(j.ocr_warning || null);
       setFileName(name); setStale(false);
     } catch (e: any) {
       const msg = String(e && e.message || e);
-      setFailure(/failed to fetch|networkerror|load failed/i.test(msg)
-        ? "Backend unreachable. Start it from KFSGuard/: .\\.venv\\Scripts\\python -m uvicorn backend.app:app --port 8000"
-        : `Could not analyse ${name}: ${msg.slice(0, 250)}`);
+      setFailure(`Could not analyse ${name}: ${msg.slice(0, 250)}`);
     }
     setLoading(false);
     setReveal(n => n + 1);
@@ -157,24 +168,30 @@ export default function Page() {
     if (!name) return;
     setSel(name); setLoading(true); setFailure("");
     try {
-      const r = await fetch(`${API}/sample/${encodeURIComponent(name)}`);
-      if (!r.ok) throw new Error(`Sample ${name} not found on backend (${r.status})`);
-      await analyzeBlob(await r.blob(), name);
+      const tools = await localTools();
+      await analyzeBlob(tools.sample(name), name);
     } catch (e: any) { setLoading(false); setSel(""); setFailure(String(e && e.message || e).slice(0, 300)); setReveal(n => n + 1); }
   }
 
   async function uploadFile(f: File) { setSel(""); analyzeBlob(f, f.name); }
 
+  async function currentResult() {
+    const separate = parseAmount(upfront);
+    const recurring = parseAmount(monthly);
+    if (separate === null || recurring === null)
+      throw new Error(t("Enter both extra charges as numbers. Use 0 for none.", "दोनों अतिरिक्त शुल्क संख्याओं में भरें। शुल्क न हो तो 0 भरें।"));
+    const tools = await localTools();
+    return tools.evaluate({
+      fields: { ...fields, _pages: pagesInfo }, is_digital_loan: digital,
+      upfront_separate: separate, monthly_extra: recurring, acknowledge_partial: ackPartial,
+    });
+  }
+
   async function recalc() {
     if (!fields) return;
     setLoading(true); setFailure("");
     try {
-      const r = await fetch(`${API}/recalculate`, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fields: { ...fields, _pages: pagesInfo }, is_digital_loan: digital, upfront_separate: parseAmount(upfront) ?? 0,
-          monthly_extra: parseAmount(monthly) ?? 0, acknowledge_partial: ackPartial }) });
-      if (!r.ok) throw await apiError(r);
-      const j = await r.json();
-      if (!j.fields && !j.calculation && !j.calculation_error) throw new Error("Unexpected recalculate response.");
+      const j = await currentResult();
       if (j.calculation_error && !j.calculation) {
         // Failed recalculation must NOT leave the old APR on screen as current
         setCalc(null); setChecks(j.disclosures || []); setCalcErr(j.calculation_error);
@@ -223,17 +240,12 @@ export default function Page() {
   }
 
   async function compareAB() {
-    // Genuine doc-based comparison: load both synthetic KFS through /sample + /analyze
     const out: any = {};
     setComparing(true); setCompareError(""); setCompare({ a: null, b: null });
     for (const [key, name] of [["a", "offer_A_fee_heavy.pdf"], ["b", "offer_B_zero_fee.pdf"]] as const) {
       try {
-        const sb = await (await fetch(`${API}/sample/${name}`));
-        if (!sb.ok) throw new Error(`sample ${name}: ${sb.status}`);
-        const fd = new FormData(); fd.append("file", new File([await sb.blob()], name, { type: "application/pdf" }));
-        const r = await fetch(`${API}/analyze?is_digital_loan=true`, { method: "POST", body: fd });
-        if (!r.ok) throw new Error(`analyze ${name}: ${(await apiError(r)).message}`);
-        const j = await r.json();
+        const tools = await localTools();
+        const j = await tools.analyze(tools.sample(name), name, true);
         if (!j.calculation) throw new Error(`${name}: APR refused (${(j.calculation_error || "").slice(0, 120)})`);
         out[key] = j.calculation;
       } catch (e: any) { out[key] = null; setCompareError(`Compare failed: ${String(e && e.message || e).slice(0, 200)}`); }
@@ -250,13 +262,10 @@ export default function Page() {
     if (!fields) return;
     setLoading(true); setFailure("");
     try {
-      const r = await fetch(`${API}/report_json`, { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fields: { ...fields, _pages: pagesInfo }, is_digital_loan: digital, lang, upfront_separate: parseAmount(upfront) ?? 0,
-          monthly_extra: parseAmount(monthly) ?? 0, acknowledge_partial: ackPartial }) });
-      if (!r.ok) throw await apiError(r);
-      const ct = r.headers.get("content-type") || "";
-      if (!ct.includes("pdf")) throw new Error("Report did not return a PDF.");
-      const blob = await r.blob();
+      const tools = await localTools();
+      const result = await currentResult();
+      const source = sel && sel === fileName ? t("Synthetic sample", "काल्पनिक नमूना") + " · " + sel : fileName || "KFS";
+      const blob = await makeReport({ ...result, ai_label: aiLabel }, lang, source, tools.font);
       if (blob.size < 1000) throw new Error("Report PDF suspiciously small.");
       const a = document.createElement("a");
       const url = URL.createObjectURL(blob);
@@ -302,7 +311,7 @@ export default function Page() {
         <a className="brand" href="#top"><span className="brand-mark">K₹</span>KFSGuard</a>
         <div className="nav-links"><a href="#workbench">{t("Check a loan", "लोन जाँचें")}</a><a href="#results">{t("Results", "परिणाम")}</a><a href="#how">{t("How it works", "कैसे काम करता है")}</a></div>
         <div className="nav-tools">
-          <span className="local"><Icon name="lock" /> {t("Runs locally", "इसी डिवाइस पर")}</span>
+          <a className="local" href="#privacy"><Icon name="lock" /> {t("Runs locally", "इसी डिवाइस पर")}</a>
           <div className="lang" role="group" aria-label={t("Website language", "वेबसाइट की भाषा")}>
             <button aria-pressed={lang === "en"} lang="en" aria-label="English" onClick={() => chooseLanguage("en")}>EN</button>
             <button aria-pressed={lang === "hi"} lang="hi" onClick={() => chooseLanguage("hi")}>हिंदी</button>
@@ -315,7 +324,7 @@ export default function Page() {
     <section className="container workbench" id="workbench" aria-labelledby="workbench-title">
       <div className="section-head" data-reveal>
         <h2 id="workbench-title">{t("Loan workbench", "लोन की जाँच")}</h2>
-        <p>{t("Upload a statement or try a sample to check the APR and disclosures.", "APR और दी गई जानकारी जाँचने के लिए दस्तावेज़ अपलोड करें या नमूना चुनें।")}</p>
+        <p>{t("Choose a statement or try a sample to check the APR and disclosures.", "APR और दी गई जानकारी जाँचने के लिए दस्तावेज़ चुनें या नमूना चुनें।")}</p>
       </div>
       <div className="card setup" data-reveal>
         <div className="source">
@@ -327,7 +336,7 @@ export default function Page() {
             <input type="file" aria-label={t("Upload KFS document", "KFS दस्तावेज़ अपलोड करें")} accept=".pdf,.jpg,.jpeg,.png" disabled={loading} onChange={e => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ""; }} />
             <span className="folder" aria-hidden="true"><i/><i/><Icon name="up"/></span>
             <strong>{dragging ? t("Drop to analyse", "जाँचने के लिए छोड़ें") : fileName || t("Drop your KFS here", "अपना KFS यहाँ छोड़ें")}</strong>
-            <span className="small">{fileName ? (sel === fileName ? t("Synthetic sample", "काल्पनिक नमूना") : t("Uploaded document", "अपलोड किया दस्तावेज़")) + t(" · Drop another file to replace", " · बदलने के लिए दूसरी फ़ाइल छोड़ें") : t("PDF, JPG or PNG · Up to 10 MB", "PDF, JPG या PNG · अधिकतम 10 MB")}</span>
+            <span className="small">{fileName ? (sel === fileName ? t("Synthetic sample", "काल्पनिक नमूना") : t("Selected document", "चुना हुआ दस्तावेज़")) + t(" · Drop another file to replace", " · बदलने के लिए दूसरी फ़ाइल छोड़ें") : t("PDF, JPG or PNG · Up to 10 MB", "PDF, JPG या PNG · अधिकतम 10 MB")}</span>
             <span className="browse">{fileName ? t("Change document", "दस्तावेज़ बदलें") : t("Browse files", "फ़ाइल चुनें")}</span>
           </label>
           <div className="sample-row">
@@ -349,8 +358,8 @@ export default function Page() {
             <input type="checkbox" disabled={loading} checked={digital} onChange={e => { setDigital(e.target.checked); if (fields) markStale(); }} />
           </label>
           <label className="setting">
-            <span>{t("Use local AI-assisted extraction", "जानकारी निकालने में स्थानीय AI की मदद लें")}<small>{t("Ollama can suggest missing figures for your review. It never calculates APR.", "Ollama छूटे हुए आँकड़े सुझा सकता है। इनकी पुष्टि आप करेंगे। AI से APR नहीं निकाला जाता।")}</small></span>
-            <input type="checkbox" checked={useAI} onChange={e => setUseAI(e.target.checked)} />
+            <span>{t("Use local AI-assisted extraction", "जानकारी निकालने में स्थानीय AI की मदद लें")}<small>{t("Optional on local installations. Sends the document to the companion on this computer for Ollama suggestions.", "स्थानीय इंस्टॉलेशन में यह विकल्प दस्तावेज़ इसी कंप्यूटर पर Ollama के सुझावों के लिए भेजता है।")}</small></span>
+            <input type="checkbox" disabled={!canAssist || loading} checked={useAI} onChange={e => setUseAI(e.target.checked)} />
           </label>
           <div className="setting">
             <span>{t("Report language", "रिपोर्ट की भाषा")}<small>{t("Changes the site, summary and PDF.", "वेबसाइट, सारांश और PDF की भाषा बदलें।")}</small></span>
@@ -359,19 +368,24 @@ export default function Page() {
               <button aria-pressed={lang === "hi"} aria-label="हिंदी" lang="hi" onClick={() => chooseLanguage("hi")}>हिंदी</button>
             </div>
           </div>
-          <details className="systems">
-            <summary><Icon name="pulse"/> {t("Pipeline status", "सिस्टम की स्थिति")} <Icon name="chevron"/></summary>
-            <p>Ollama ({t("local AI", "स्थानीय AI")}) · {aiAvail.available ? aiAvail.models.join(", ") || t("no models listed", "कोई मॉडल नहीं मिला") : t(aiAvail.hint || "not installed", "उपलब्ध नहीं है। इस डिवाइस पर Ollama और उसका मॉडल जाँचें।")}</p>
-            <p>Tesseract OCR · {ocrAvail.available ? ocrAvail.langs.join(", ") : t(ocrAvail.hint || "not installed", "उपलब्ध नहीं है। स्कैन पढ़ने के लिए Tesseract स्थापित करें।")}</p>
-          </details>
-          <div className="readiness">
-            <span className={ocrAvail.available ? "ready" : ""}>OCR {ocrAvail.available ? t("ready", "तैयार") : t("unavailable", "उपलब्ध नहीं")}</span>
-            <span className={aiAvail.available ? "ready" : ""}>Ollama {aiAvail.available ? t("ready", "तैयार") : t("unavailable", "उपलब्ध नहीं")}</span>
+          <div id="privacy" className="privacy" tabIndex={-1}>
+            <div role="status" className="readiness">
+              {preparation === "ready" ? <span className="ready">{t("Ready offline in this tab", "इस टैब में ऑफ़लाइन इस्तेमाल के लिए तैयार")}</span>
+                : preparation === "loading" ? <span>{t("Loading offline tools…", "ऑफ़लाइन टूल लोड हो रहे हैं…")}</span>
+                : <button className="btn" onClick={() => window.location.reload()}>{t("Loading failed. Reconnect and retry", "लोड नहीं हुआ। इंटरनेट जोड़कर फिर कोशिश करें")}</button>}
+            </div>
+            <p className="small">{t("Your statement and loan figures stay on this device.", "आपका दस्तावेज़ और लोन के आँकड़े इसी डिवाइस पर रहते हैं।")}</p>
+            <details className="systems">
+              <summary><Icon name="lock"/> {t("Verify local processing", "स्थानीय जाँच की पुष्टि करें")} <Icon name="chevron"/></summary>
+              <p>{t("Once ready, keep this tab open, disconnect Wi-Fi or mobile data, then choose a new document. Check the APR, edit a figure and download your report. Reloading requires a connection.", "तैयार होने पर यह टैब खुला रखें। इंटरनेट बंद करके नया दस्तावेज़ चुनें। APR जाँचें, कोई आँकड़ा बदलें और रिपोर्ट डाउनलोड करें। पेज दोबारा खोलने के लिए इंटरनेट चाहिए।")}</p>
+              <p>{t("This tab loads the reader, English and Hindi OCR, calculation rules and report font in advance. KFSGuard saves only your language preference.", "यह टैब पहले ही दस्तावेज़ रीडर, अंग्रेज़ी और हिंदी OCR, गणना के नियम और रिपोर्ट का फ़ॉन्ट लोड करता है। KFSGuard सिर्फ़ आपकी भाषा की पसंद सहेजता है।")}</p>
+              <p>Ollama · {canAssist ? t("available", "उपलब्ध") : t("unavailable", "उपलब्ध नहीं")}</p>
+            </details>
           </div>
         </div>
       </div>
       {loading && <p className="notice busy" role="status">{t("Processing locally…", "इसी डिवाइस पर जाँच जारी है…")}</p>}
-      {compareError && <p id="compare" className="notice err" role="alert">{t(compareError, "ऑफ़र की तुलना नहीं हो सकी। स्थानीय सर्वर जाँचें और फिर कोशिश करें।")}</p>}
+      {compareError && <p id="compare" className="notice err" role="alert">{t(compareError, "ऑफ़र की तुलना नहीं हो सकी। ऑफ़लाइन टूल लोड होने पर फिर कोशिश करें।")}</p>}
       {compare.a && compare.b && (<section className="card comparison" id="compare">
         <h3>{t("Offer A vs Offer B", "ऑफ़र A और B की तुलना")}</h3>
         <p>{t("Both samples have the same ₹50,000 loan and 24 EMIs of ₹2,496.21.", "दोनों नमूनों में ₹50,000 का लोन है और ₹2,496.21 की 24 किस्तें हैं।")}</p>
@@ -386,7 +400,7 @@ export default function Page() {
       {failure && <div className="notice err" role="alert">
         {t(failure, /Report failed/.test(failure) ? "रिपोर्ट नहीं बनी। आँकड़े जाँचकर फिर कोशिश करें।" :
           /over 10 MB/.test(failure) ? "10 MB तक की फ़ाइल चुनें।" :
-          "जाँच पूरी नहीं हुई। फ़ाइल का प्रारूप और स्थानीय सर्वर जाँचें।")}
+          "जाँच पूरी नहीं हुई। फ़ाइल और ऑफ़लाइन टूल की स्थिति जाँचें।")}
         {fields && <p>{t("The previous results are still shown below.", "नीचे पिछले परिणाम दिख रहे हैं।")}</p>}
         {detail(failure)}
       </div>}
@@ -441,7 +455,7 @@ export default function Page() {
         <a href="#summary">{t("Explanation & PDF", "सारांश और PDF")} <Icon name="down"/></a>
       </nav>
       <div className="grid2 review">
-        <div id="values" className="card values" data-reveal>
+        <fieldset disabled={loading} id="values" className="card values" data-reveal>
           <h3><Icon name="edit"/> {t("Extracted values", "दस्तावेज़ के आँकड़े")}</h3>
           <p className="small">{t("Check each figure against the original, then recalculate after any edits.", "हर आँकड़ा मूल दस्तावेज़ से मिलाएँ। बदलाव के बाद फिर से गणना करें।")}</p>
           <table className="figures"><thead><tr><th>{t("Field", "मद")}</th><th>{t("Value", "आँकड़ा")}</th><th>{t("Evidence", "मूल प्रमाण")}</th></tr></thead><tbody>
@@ -483,7 +497,7 @@ export default function Page() {
             </div>
             <label style={{ display: "inline", marginTop: 8 }}><input id="partial" type="checkbox" checked={ackPartial} onChange={e => { setAckPartial(e.target.checked); markStale(); }} style={{ width: 16 }} /> {t("I accept partial-document risk (some pages failed processing)", "मैं अधूरे दस्तावेज़ का जोखिम स्वीकार करता हूँ (कुछ पृष्ठ पढ़े नहीं गए)")}</label>
             <div style={{ marginTop: 8 }}><button className="btn green" onClick={recalc} disabled={loading}>{t("Recalculate with my corrections", "मेरे सुधारों के साथ फिर गणना करें")}</button></div>
-        </div>
+        </fieldset>
         <div id="disclosures" className="card checklist" data-reveal>
           <h3><Icon name="checklist"/> {t("Disclosure checklist", "जानकारी की जाँच सूची")}</h3>
           <p className="small">{t("RBI KFS, 15 Apr 2024 · Digital Lending Directions, 8 May 2025", "RBI KFS, 15 अप्रैल 2024 · डिजिटल ऋण निर्देश, 8 मई 2025")}</p>
@@ -498,7 +512,7 @@ export default function Page() {
         <h3><Icon name="file"/> {t("Explanation (English)", "सरल सारांश (हिंदी)")}</h3>
         <pre lang={lang}>{lang === "en" ? (expEn || "Load a document.") : (summaryHi(expHi) || "दस्तावेज़ लोड करें।")}</pre>
         {letter && (<><h4>{t("Clarification letter", "स्पष्टीकरण के लिए पत्र")}</h4><p className="small">{t("Copy this letter to contact your lender. KFSGuard never sends it.", "ऋणदाता से संपर्क करने के लिए इस पत्र को कॉपी करें। KFSGuard इसे नहीं भेजता।")}</p><pre>{t(letter, letterHi(String(v("kfs_proposal_no"))))}</pre>
-          <button className="btn primary" onClick={downloadReport} disabled={!fields || loading}><Icon name="download"/> {t("Download PDF report (current edited data)", "मौजूदा आँकड़ों की PDF रिपोर्ट डाउनलोड करें")}</button></>)}
+          <button className="btn primary" onClick={downloadReport} disabled={!fields || !calc || stale || loading}><Icon name="download"/> {t("Download PDF report (current edited data)", "मौजूदा आँकड़ों की PDF रिपोर्ट डाउनलोड करें")}</button></>)}
       </div>
       </>}
       </section>
@@ -513,7 +527,7 @@ export default function Page() {
           <div className="step" data-reveal><b>{t("Check disclosures", "दी गई जानकारी जाँचें")}</b><p>{t("Each finding cites its RBI provision. Missing information alone does not prove non-compliance.", "हर निष्कर्ष के साथ RBI के नियम का संदर्भ है। सिर्फ़ जानकारी न मिलना नियम के उल्लंघन का प्रमाण नहीं है।")}</p></div>
         </div>
         <details className="limits"><summary>{t("Technical details and limits", "तकनीकी जानकारी और सीमाएँ")} <Icon name="chevron"/></summary>
-          <p>{t("PyMuPDF reads each page. Tesseract OCR corrects orientation and reads English or Hindi on Devanagari pages. Check flagged figures against your statement. You can enter corrections manually. Missing values stay missing and zero counts as a value.", "PyMuPDF हर पृष्ठ पढ़ता है। Tesseract OCR पृष्ठ की दिशा ठीक कर अंग्रेज़ी या हिंदी पढ़ता है। चिह्नित आँकड़े दस्तावेज़ से मिलाकर सुधारें। खाली जगह को शून्य नहीं माना जाता। दर्ज शून्य मान्य है।")}</p>
+          <p>{t("PDF.js reads each page. Tesseract.js checks scans for English and Hindi text. Check flagged figures against your statement. You can enter corrections manually. Missing values stay missing and zero counts as a value.", "PDF.js हर पृष्ठ पढ़ता है। Tesseract OCR पृष्ठ की दिशा ठीक कर अंग्रेज़ी या हिंदी पढ़ता है। चिह्नित आँकड़े दस्तावेज़ से मिलाकर सुधारें। खाली जगह को शून्य नहीं माना जाता। दर्ज शून्य मान्य है।")}</p>
           <p>{t("Irregular schedules and later one-off charges use dated cash flows. We calculate IRR with Newton’s method and a bisection fallback. Invalid amounts and fractional instalment counts block the calculation.", "अनियमित किस्तों और बाद में एक बार दिए जाने वाले शुल्क के लिए तारीखवार भुगतान लिए जाते हैं। IRR के लिए न्यूटन विधि और ज़रूरत पर द्विभाजन विधि का उपयोग होता है। अमान्य राशि या किस्तों की दशमलव संख्या से गणना रुक जाती है।")}</p>
           <p>{t("Checks distinguish fee types, grievance contacts, APR sheets, repayment schedules, validity and cooling-off periods. A lender name alone cannot verify an app listing. Ollama suggestions require validation and never perform calculations. Files are processed locally and are not stored.", "शुल्क के प्रकार, शिकायत संपर्क, APR गणना पत्रक, किस्तों की तालिका, वैधता और लोन से बाहर निकलने की अवधि अलग-अलग जाँची जाती हैं। केवल ऋणदाता का नाम ऐप की पुष्टि नहीं करता। Ollama के सुझावों की पुष्टि ज़रूरी है। वह गणना नहीं करता। फ़ाइलें इसी डिवाइस पर पढ़ी जाती हैं और सहेजी नहीं जातीं।")}</p>
         </details>

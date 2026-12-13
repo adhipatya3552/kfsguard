@@ -45,7 +45,7 @@ How it works:
 - 🔍 **Evidence-traced extraction** — every figure carries its source snippet, page number, and confidence
 - 🧮 **Independent APR** — monthly IRR × 12 (RBI Annex B convention) computed from net received, never from the headline rate
 - ✅ **Disclosure checklist** — each required disclosure verdict: found / not found / cannot-verify, with the RBI provision cited
-- 🌐 **English + Hindi** explanations, clarification letter, and PDF report rebuilt server-side from current data
+- 🌐 **English + Hindi** explanations, clarification letter, and PDF report rebuilt in the browser from current data
 - 🛑 **Refusal-first design** — missing or inconsistent inputs produce an explicit REFUSED with the reason, never an invented number
 
 > KFSGuard is a prototype for borrower understanding. It is not RBI-certified and does not guarantee legal compliance.
@@ -63,10 +63,11 @@ How it works:
 | Net received | **₹47,000** | **₹50,000** |
 | Calculated nominal APR | **≈24.48%** | **≈18.00%** |
 
-**30-second judge flow:**
-1. Sample dropdown → `offer_A_fee_heavy.pdf` → APR **~24.48%** (fee auto-detected as deducted upfront).
+**Judge demo**
+
+1. Select **Try a sample** → APR **~24.48%** (fee auto-detected as deducted upfront).
 2. Compare A vs B → same EMI, ₹3,000 fee difference.
-3. Edit net to 46000 → STALE banner → Recalculate → **~26.77%**; the downloaded PDF contains the edited figures, no stale APR.
+3. Change net to 46000 and sanctioned to 49000 to keep the ₹3,000 fee consistent. Recalculate and verify **~26.77%** in the downloaded report.
 4. `offer_E_incomplete_schedule.pdf` → refuses with a named reason instead of guessing.
 
 ---
@@ -75,27 +76,29 @@ How it works:
 
 | Feature | Description |
 |---------|-------------|
-| 📄 **Document Upload** | PDF/JPG/JPEG/PNG with extension, magic-byte, 10 MB streaming and 30-page guards |
-| 🔍 **Evidence-Backed Extraction** | PyMuPDF per-page text; every value carries evidence snippet + page + confidence |
+| 📄 **Document Upload** | PDF/JPG/JPEG/PNG with extension, magic-byte, 10 MB size and 30-page guards |
+| 🔍 **Evidence-Backed Extraction** | PDF.js per-page text, every value carries evidence snippet + page + confidence |
 | ✏️ **Manual Correction** | Edit any field; edits flagged, STALE banner until recalculated; failed recalc clears old APR |
 | 🤖 **Optional AI Assist (OFF by default)** | Local Ollama fills only missing/low-confidence fields; never overwrites confident values or touches APR; AI values marked unconfirmed and **block** APR until Confirmed/Rejected |
 | 💰 **Fee Timing (5 states)** | deducted_upfront / paid_separately / recurring / later_oneoff / unknown — user-correctable; unknown positives block APR; separate/recurring reconciled to the paise |
-| 📷 **OCR for scans & photos** | Tesseract 5 auto-located (no PATH change); EXIF + 90/180/270° orientation fix, grayscale, contrast, single resample; language chosen by detected script (Hindi model only on Devanagari pages — mixing it into Latin pages caused misreads); per-page confidence; OCR-read figures tagged `OCR` and a warning until edited/checked |
+| 📷 **OCR for scans & photos** | Tesseract.js reads images and rendered PDF pages with bundled English and Hindi models. Check flagged figures against the document. |
 | 📅 **Dated / irregular schedule APR** | Schedule read from the KFS (month rows, month ranges, dated rows) or entered in the editor; IRR over (time, amount) with the same monthly-IRR × 12 convention, exactly equal to Annex B for equal EMIs; later one-off fees reconciled to charge rows to the paisa; ambiguous schedule tables refused, never guessed |
 | 📋 **Disclosure Checklist** | found / not_found / cannot_verify per rule, with RBI circular provision cited; validity vs cooling-off kept separate; calendar days never accepted as working days |
 | 🛡️ **Partial-Document Safety** | Failed OCR pages tracked per page, block APR until reprocessed or explicitly acknowledged (PDF marked PROVISIONAL) |
-| 🌐 **Hindi + English** | Explanations, clarification letter, and PDF report in both languages (system Mangal font, visually inspected) |
-| 📄 **Validated PDF Reports** | `/report_json` recalculates APR on the backend — never trusts frontend numbers |
+| 🌐 **Hindi + English** | Explanations, clarification letter, and PDF report in both languages (bundled Mukta font) |
+| 📄 **Validated PDF Reports** | The browser worker recalculates APR from the current fields before PDF generation |
 
 ---
 
 ## 🏗️ Architecture
 
 ```
-Browser (Next.js 16 + React 19, frontend/app/page.tsx)
-   │  multipart upload / JSON
-   ▼
-FastAPI backend (backend/app.py)
+Browser (Next.js)
+   ├─ PDF.js / Tesseract.js → page text and OCR confidence
+   ├─ Pyodide worker → shared Python extraction, APR, disclosures and explanations
+   └─ pdfmake → local PDF from a fresh calculation
+
+Optional FastAPI service (backend/app.py)FastAPI backend (backend/app.py)
    ├─ GET  /health ............ service + Tesseract/Ollama availability
    ├─ POST /extract ........... fields + per-page processing report
    ├─ POST /calculate ......... APR from raw numbers (utility path)
@@ -123,13 +126,15 @@ _report_pdf (app.py) .... ReportLab platypus PDF (system Mangal font for Devanag
 |-------|-----------|---------|
 | **Frontend** | Next.js 16.4.6 + React 19.3.1 + TypeScript 5.9 | Single-page analysis UI |
 | **Backend** | FastAPI 0.115.6 + uvicorn + pydantic (Python 3.13, isolated venv) | API + validation |
-| **PDF parsing** | PyMuPDF | Per-page text extraction |
-| **OCR** | pytesseract + Tesseract 5.4 (UB Mannheim build), eng + hin traineddata | Scanned PDFs and phone photos |
+| **PDF parsing** | PDF.js in browser, PyMuPDF in API | Per-page text extraction |
+| **OCR** | Tesseract.js in browser, pytesseract in API | Scanned PDFs and phone photos |
 | **Optional AI** | Ollama `qwen2.5:7b` at localhost (not installed here) | Gap-filling with evidence validation |
-| **PDF reports** | ReportLab 5.0.0 | Server-side EN/HI reports |
-| **Testing** | pytest (191 tests) + Playwright (33 checks) | Backend + browser E2E |
+| **PDF reports** | pdfmake in browser, ReportLab in API | EN/HI reports |
+| **Testing** | pytest + Playwright | Backend + browser E2E |
 
-No paid APIs, no cloud calls, no API keys. The only network call the code can make is to local Ollama, disabled by default.
+The public frontend downloads the tools and samples from its own origin. The selected file, page text, corrected figures, and generated reports stay on the device. The app saves the language preference in local storage. A user can save a report as a file.
+
+On a localhost installation the UI checks the local companion at 127.0.0.1:8000 for Ollama. Enabling that option sends the file to the companion on that computer. Use the default browser path for the offline demo.
 
 ---
 
@@ -138,7 +143,8 @@ No paid APIs, no cloud calls, no API keys. The only network call the code can ma
 ```
 KFSGuard/
 ├── backend/
-│   ├── app.py                 # FastAPI routes, validation, fee gates, report builder
+│   ├── app.py                 # FastAPI routes and native PDF builder
+│   ├── analysis.py            # Shared fee gates and analysis pipeline
 │   ├── extraction.py          # PDF text, field regexes, fee timing, AI validation
 │   ├── finance.py             # Deterministic APR engine (monthly IRR × 12)
 │   ├── disclosure.py          # KFS disclosure rule checks
@@ -152,7 +158,7 @@ KFSGuard/
 │   ├── app/layout.tsx / globals.css
 │   └── package.json           # Next 16 + React 19 (v0.3.2)
 ├── e2e/
-│   └── test_browser.py        # 33-check Playwright journey (needs both servers up)
+│   └── test_browser.py        # Offline Playwright journey against the production UI
 ├── PHASE_3_2_VERIFICATION.md  # Full verification evidence trail
 ├── PROJECT_STATUS.md          # Frozen acceptance status + run commands
 └── README.md
@@ -162,24 +168,29 @@ KFSGuard/
 
 ## 🌐 Live demo
 
-- **App (Vercel):** https://kfsguard-adhipatya.vercel.app
-- **API (Render, Docker):** https://kfsguard-adhipatya.onrender.com/health
+- **App (Vercel):** https://kfsguard-adhipatya.vercel.app — all document processing happens inside your browser tab; documents are never uploaded.
+- **Optional API (Render, Docker):** https://kfsguard-adhipatya.onrender.com/health — a separate service for direct API users only. The website does not use it and cannot reach it (see the security policy below).
 
-The API runs on Render's free plan: after ~15 minutes idle it sleeps, and the first request takes about a minute to wake it. Phone-photo OCR takes ~30 s there (shared CPU).
+## Verify that documents stay on your device
 
-Deploy setup: `Dockerfile` + `render.yaml` (backend with Tesseract eng+hin and FreeSans for PDF reports; CORS via `KFSGUARD_ALLOWED_ORIGINS`), and the Vercel project `kfsguard-adhipatya` (root `frontend/`, `NEXT_PUBLIC_API_URL` = the Render URL).
-
----
+1. **Offline test.** Open the site and wait for **Ready offline in this tab** (the first visit downloads the Python runtime, OCR models, PDF libraries, fonts and synthetic samples). Disconnect from the internet, then select a fresh PDF or photo, edit a value, recalculate and download a report. Everything works with no network. Reloading the site needs connectivity.
+2. **Network panel.** Open DevTools → Network, clear it, analyse a document: no request carries the file.
+3. **Browser-enforced policy.** Every page is served with a `Content-Security-Policy` whose `connect-src` allows only the site itself and the optional companion on this computer (`127.0.0.1:8000`). The browser blocks any attempt to send data elsewhere. Try it in the DevTools console: `fetch('https://example.com', {method: 'POST', body: 'x'})` is refused with a CSP violation.
+4. **Automated proof.** `e2e/test_browser.py` analyses documents and runs OCR offline, asserts that no request is made, and checks that the browser blocks an outside upload.
 
 ## 🚀 Getting Started
 
-### Prerequisites
+### Browser app
 
-- **Python** 3.13 + **Node.js** 24 (Windows PowerShell assumed below)
-- For scans/photos: Tesseract — `winget install UB-Mannheim.TesseractOCR` (found automatically, no PATH change). For Hindi pages, put `hin.traineddata` (from github.com/tesseract-ocr/tessdata) plus a copy of the installed `eng.traineddata` and `osd.traineddata` in `backend/tessdata/` (git-ignored)
-- Optional: Ollama + `ollama pull qwen2.5:7b` (~4.7 GB) for AI-assisted gap-filling
+Use Node.js 24 in the frontend directory. Run `npm ci`, `npm run build` and `npm run start -- --port 3100`. For development use `npm run dev`. The production build is appropriate for offline testing because the development server uses live updates.
 
-### 1. Backend
+For Vercel use `frontend/` as the root and `npm run build` as the build command. The browser path ignores `NEXT_PUBLIC_API_URL`. The separate Render API and Dockerfile support direct API users.
+
+The npm prebuild and predev steps run `local/prepare.mjs`. When the backend folder is present this refreshes `frontend/local/standalone.json.gz` from the five Python modules and eight explicitly listed samples. Include this snapshot when shipping a frontend-only checkout. The script also assembles the self-hosted runtime in `public/kfs/` from the locked npm packages. The bundled Mukta font is distributed under the license in `local/OFL.txt`.
+
+### Optional native service
+
+For the Python API use Python 3.13. Install Tesseract with English and Hindi data for native OCR. Local AI suggestions also require Ollama and a local model.
 
 ```powershell
 cd KFSGuard
@@ -188,20 +199,6 @@ python -m venv .venv
 .\.venv\Scripts\pip install -r backend\requirements.txt
 .\.venv\Scripts\python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000
 ```
-
-### 2. Frontend (new terminal)
-
-```powershell
-cd frontend
-npm install
-npm run dev   # http://localhost:3000
-```
-
-### 3. Try the demo
-
-Pick `offer_A_fee_heavy.pdf` from the sample dropdown → compare with Offer B → edit → recalculate → download the PDF. No login, no keys, no cloud.
-
----
 
 ## 📡 API Reference
 
@@ -221,14 +218,15 @@ Pick `offer_A_fee_heavy.pdf` from the sample dropdown → compare with Offer B �
 ## 🧪 Testing
 
 ```powershell
-# Backend (isolated venv) — 191/191 passing (~30 s; OCR tests skip if Tesseract is absent)
+# From the project root, with the Python environment and Playwright installed
 .\.venv\Scripts\python -m pytest backend/tests/ -q
-
-# Frontend
-cd frontend; npm run lint; npm run typecheck; npm run build
-
-# Browser E2E (both servers running; Playwright + free Chromium)
-.\.venv\Scripts\python e2e/test_browser.py   # 33/33 checks: A/B values, edits, refusals, EN+HI reports, input hardening, schedules, OCR
+# Run against the production web app on port 3100
+.\.venv\Scripts\python e2e/test_browser.py
+# Frontend validation
+cd frontend
+npm run lint
+npm run typecheck
+npm run build
 ```
 
 Test files cover: APR benchmarks (Annex B 17.07 / A 24.48 / B 18.0), extraction, AI evidence validation (incl. adversarial cases), disclosure rules, fee reconciliation, day-unit safety, partial-document integrity, API security, and report validity.
@@ -260,7 +258,6 @@ All synthetic, fictional, clearly watermarked — in `backend/samples/`:
 - DLA directory matching intentionally omitted (no free legal snapshot).
 - Missing field ≠ non-compliance; paper checks are not proof of compliance.
 - **KFSGuard is not RBI-certified and does not guarantee legal compliance.**
-- 7 moderate npm audit findings (eslint dev-only transitives; no safe fix; not shipped).
 
 ---
 

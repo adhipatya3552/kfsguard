@@ -162,6 +162,13 @@ details p { margin-top: 12px; }
 .readiness { margin-top: 10px; font-size: 13px; color: var(--muted); gap: 16px; flex-wrap: wrap; }
 .readiness span::before { display: inline-block; content:""; margin-right: 6px; height: 7px; width: 7px; border-radius: 50%; background: #9396aa; }
 .readiness .ready::before { background: #179372; }
+.privacy { margin-top: 12px; }
+.privacy .readiness { font-size: 15px; font-weight: 650; color: var(--ink); }
+.privacy .small { margin-top: 4px; }
+.privacy .systems { padding-top: 12px; }
+.privacy .systems summary { color: var(--violet); font-size: 15px; }
+.privacy:target { border-radius: 8px; outline: 2px solid var(--violet); outline-offset: 6px; }
+fieldset.values { margin: 0; min-width: 0; }
 
 /* Analysis and evidence */
 .awaiting { gap: 14px; padding: 24px 4px 0; }
