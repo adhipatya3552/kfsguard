@@ -169,7 +169,7 @@ KFSGuard/
 ## 🌐 Live demo
 
 - **App (Vercel):** https://kfsguard-adhipatya.vercel.app — all document processing happens inside your browser tab; documents are never uploaded.
-- **Optional API (Render, Docker):** https://kfsguard-adhipatya.onrender.com/health — a separate service for direct API users only. The website does not use it and cannot reach it (see the security policy below).
+- **Optional API (Render, Docker): suspended.** The website never needed it. To run the API yourself, use the `Dockerfile` / `render.yaml` or the native service below; the website still cannot reach it (see the security policy below).
 
 ## Verify that documents stay on your device
 
@@ -184,7 +184,7 @@ KFSGuard/
 
 Use Node.js 24 in the frontend directory. Run `npm ci`, `npm run build` and `npm run start -- --port 3100`. For development use `npm run dev`. The production build is appropriate for offline testing because the development server uses live updates.
 
-For Vercel use `frontend/` as the root and `npm run build` as the build command. The browser path ignores `NEXT_PUBLIC_API_URL`. The separate Render API and Dockerfile support direct API users.
+For Vercel use `frontend/` as the root and `npm run build` as the build command. The browser path ignores `NEXT_PUBLIC_API_URL`. The `Dockerfile` and `render.yaml` remain for anyone who wants to host the API separately; the hosted instance is suspended.
 
 The npm prebuild and predev steps run `local/prepare.mjs`. When the backend folder is present this refreshes `frontend/local/standalone.json.gz` from the five Python modules and eight explicitly listed samples. Include this snapshot when shipping a frontend-only checkout. The script also assembles the self-hosted runtime in `public/kfs/` from the locked npm packages. The bundled Mukta font is distributed under the license in `local/OFL.txt`.
 
