@@ -85,7 +85,7 @@ def main():
         import subprocess
         txt = subprocess.run([sys.executable, "-c",
             "import pymupdf,sys; print('\\n'.join(p.get_text() for p in pymupdf.open(sys.argv[1])))",
-            str(path)], capture_output=True, text=True).stdout
+            str(path)], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout
         check("C PDF has 46000", "46000" in txt.replace(",", ""))
         check("C PDF has updated sanctioned 49000", "49000" in txt.replace(",", ""))
         check("C PDF has 26.77, no stale 24.48", "26.77" in txt and "24.48" not in txt)
@@ -181,7 +181,7 @@ def main():
         dl3.value.save_as(str(sp))
         stxt = subprocess.run([sys.executable, "-c",
             "import pymupdf,sys; print('\\n'.join(p.get_text() for p in pymupdf.open(sys.argv[1])))",
-            str(sp)], capture_output=True, text=True).stdout
+            str(sp)], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}).stdout
         check("I PDF has schedule table + edited APR", "Repayment schedule used for APR" in stxt and "30.176" in stxt and "9,000.00" in stxt)
         page.click("text=Clear schedule (use EMI × count)")
         page.click("text=Recalculate with my corrections")
@@ -204,6 +204,16 @@ def main():
         page.click(".compare-link")
         page.wait_for_selector("#compare .apr-hero.alt")
         check("Offline A/B comparison", "24.48%" in page.inner_text("#compare") and "18%" in page.inner_text("#compare"))
+        page.select_option("select", "offer_C_missing_grievance.pdf")
+        page.wait_for_selector("#compare", state="detached", timeout=60000)
+        page.wait_for_selector("#results .apr-hero:has-text('19.26%')", timeout=60000)
+        res = lambda: page.inner_text("#results .apr-hero")
+        check("Q opening a new document clears the A/B comparison", page.locator("#compare").count() == 0 and "19.26%" in res())
+        page.click(".compare-link")
+        page.wait_for_selector("#compare .apr-hero.alt")
+        check("Q comparison keeps the loaded result", "19.26%" in res())
+        page.click("#compare .close-compare")
+        check("Q close button removes the comparison", page.locator("#compare").count() == 0 and "19.26%" in res())
         ctx.set_offline(False)
         page.wait_for_timeout(1000)
         check("No requests during OCR or on reconnect", not requests, str(requests))

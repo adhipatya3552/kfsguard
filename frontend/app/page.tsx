@@ -144,9 +144,13 @@ export default function Page() {
     return () => { mounted = false; };
   }, []);
 
+  function closeComparison() { setCompare({ a: null, b: null }); setCompareError(""); }
+
   async function analyzeBlob(blob: Blob, name: string) {
     setLoading(true);
     setFailure("");
+    // A new document replaces the A-vs-B comparison so the page shows only what was just opened.
+    closeComparison();
     try {
       const j = useAI ? await assistedAnalysis(blob, name, digital) : await (await localTools()).analyze(blob, name, digital);
       // A new document starts clean: cashflow inputs and partial-risk consent belonged to the previous one.
@@ -389,6 +393,7 @@ export default function Page() {
       {loading && <p className="notice busy" role="status">{t("Processing locally…", "इसी डिवाइस पर जाँच जारी है…")}</p>}
       {compareError && <p id="compare" className="notice err" role="alert">{t(compareError, "ऑफ़र की तुलना नहीं हो सकी। ऑफ़लाइन टूल लोड होने पर फिर कोशिश करें।")}</p>}
       {compare.a && compare.b && (<section className="card comparison" id="compare">
+        <button type="button" className="close-compare" onClick={closeComparison} aria-label={t("Close comparison", "तुलना बंद करें")} title={t("Close comparison", "तुलना बंद करें")}>×</button>
         <h3>{t("Offer A vs Offer B", "ऑफ़र A और B की तुलना")}</h3>
         <p>{t("Both samples have the same ₹50,000 loan and 24 EMIs of ₹2,496.21.", "दोनों नमूनों में ₹50,000 का लोन है और ₹2,496.21 की 24 किस्तें हैं।")}</p>
         <div className="grid2">
