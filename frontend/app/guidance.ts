@@ -15,6 +15,13 @@ export function correction(message: string, fields: Values, t: Translate) {
     return fix("timing-" + fee, "Choose when the fee is paid, then recalculate.", "शुल्क कब देना है यह चुनें, फिर गणना करें।");
   if (/recurring|monthly.extra/i.test(message))
     return fix("monthly", "Enter the recurring charges per instalment, then recalculate.", "हर किस्त का अतिरिक्त शुल्क दर्ज करें, फिर गणना करें।");
+  if (/separately-paid fees total/i.test(message)) {
+    // The entered total must equal the fees marked "paid separately" (to the paisa).
+    const need = message.match(/total Rs ([\d.,]+)/i)?.[1];
+    const amount = need ? "₹" + Number(need.replace(/,/g, "")).toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "";
+    return fix("upfront", `Enter ${amount || "the total of the fees paid separately at signing"} in “Upfront separately-paid fees”. It must equal the fees marked as paid separately.`,
+      `“शुरू में अलग से दिया शुल्क” में ${amount || "अलग से दी गई कुल फ़ीस"} भरें। यह अलग से चुकाए गए शुल्क के बराबर होना चाहिए।`);
+  }
   if (/separately-paid|upfront.separate/i.test(message))
     return fix("upfront", "Check the total paid separately at signing. It must be less than the amount received.", "शुरू में अलग से दी गई कुल फ़ीस जाँचें। यह मिली राशि से कम होनी चाहिए।");
   if (/later one-off/i.test(message))

@@ -296,7 +296,12 @@ export default function Page() {
   const net = fields?.net_disbursed_amount?.value;
   const sanctioned = fields?.sanctioned_amount?.value;
   const rate = fields?.interest_rate?.value;
-  const money = (n: number) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+  // ₹46,000.50 not ₹46,000.5: paise shown as two digits whenever present.
+  const money = (n: number) => "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+  const FEE_LABEL: Record<string, string> = { processing_fee: "Processing fee", other_charges_re: "Other charges", third_party_charges: "Third-party charges" };
+  const TIMING_LABEL: Record<string, string> = { deducted_upfront: "Deducted upfront", paid_separately: "Paid separately at signing",
+    recurring: "With each EMI", later_oneoff: "Charged later (one-off)", unknown: "Not sure yet" };
+  const feeKeys = (["processing_fee", "other_charges_re", "third_party_charges"] as const).filter(k => fields?.[k]?.value);
   const deducted = fee?.timing === "deducted_upfront" && fee.value > 0 && net > 0 &&
     Math.abs(sanctioned - net - fee.value) < 0.01;
   const apr = calc?.nominal_apr_pct;
@@ -305,6 +310,7 @@ export default function Page() {
     <details className="diagnostic"><summary>मूल तकनीकी विवरण</summary><p lang="en">{message}</p></details>;
 
   return (<>
+    <a className="skip" href="#workbench">{t("Skip to the loan workbench", "लोन की जाँच पर जाएँ")}</a>
     <div className="progress" ref={progressRef} aria-hidden="true" />
     <nav className="nav" aria-label={t("Main", "मुख्य नेविगेशन")}>
       <div className="container nav-inner">
@@ -409,7 +415,8 @@ export default function Page() {
       {stale && <div className="notice warn" role="status"><b>{t("Unsaved changes.", "बदलाव बाकी हैं।")}</b> {t("Recalculate to refresh the APR, disclosures and explanation.", "APR, जाँच सूची और सारांश के लिए फिर गणना करें।")}</div>}
       {!stale && calcErr && fix && <div className="notice err" role="alert">
         <b>{t("APR couldn’t be calculated", "APR की गणना नहीं हो सकी")}</b>
-        <p>{fix.text}</p>{lang === "en" ? <p className="small">{calcErr}</p> : detail(calcErr)}
+        <p>{fix.text}</p>
+        <details className="diagnostic"><summary>{t("Technical details", "मूल तकनीकी विवरण")}</summary><p className="small" lang="en">{calcErr}</p></details>
       </div>}
       {[calcWarn, ocrWarn].map((warning, i) => warning && <div key={i} className="notice warn">{t(warning, warningHi(warning))}{detail(warning)}</div>)}
       <div className={calc ? "apr-hero receipt" : "next-only"} key={reveal} data-reveal>
@@ -451,7 +458,7 @@ export default function Page() {
         <a href="#summary">{t("Explanation & PDF", "सारांश और PDF")} <Icon name="down"/></a>
       </nav>
       <div className="grid2 review">
-        <fieldset disabled={loading} id="values" className="card values" data-reveal>
+        <fieldset disabled={loading} id="values" tabIndex={-1} className="card values" data-reveal>
           <h3><Icon name="edit"/> {t("Extracted values", "दस्तावेज़ के आँकड़े")}</h3>
           <p className="small">{t("Check each figure against the original, then recalculate after any edits.", "हर आँकड़ा मूल दस्तावेज़ से मिलाएँ। बदलाव के बाद फिर से गणना करें।")}</p>
           <table className="figures"><thead><tr><th>{t("Field", "मद")}</th><th>{t("Value", "आँकड़ा")}</th><th>{t("Evidence", "मूल प्रमाण")}</th></tr></thead><tbody>
@@ -475,14 +482,13 @@ export default function Page() {
                     <button className="btn" onClick={() => rejectAI(k)}>{t("Reject", "अस्वीकार करें")}</button>
                   </div>))}
               </div>)}
-            <h4>{t("Fee timing (confirm how each charge is paid)", "शुल्क कब और कैसे चुकाएँगे")}</h4>
-            {(["processing_fee", "other_charges_re", "third_party_charges"] as const).map(k => (
-              fields[k]?.value ? (<div key={k} className="fee-row">
-                <span className="small"><b>{t(k.replaceAll("_", " "), hindi(k).replace(" ₹", ""))}</b> · ₹{String(fields[k]?.value)}</span>
-                <select id={`timing-${k}`} aria-label={t(`Payment timing for ${k}`, `${hindi(k)} के भुगतान का समय`)} value={String(fields[k]?.timing || "unknown")} onChange={e => setTiming(k, e.target.value)} style={{ maxWidth: 220 }}>
-                  {["deducted_upfront", "paid_separately", "recurring", "later_oneoff", "unknown"].map(time => <option key={time} value={time}>{t(time.replaceAll("_", " "), hindi(time))}</option>)}
+            {feeKeys.length > 0 && <h4>{t("Fee timing (confirm how each charge is paid)", "शुल्क कब और कैसे चुकाएँगे")}</h4>}
+            {feeKeys.map(k => (<div key={k} className="fee-row">
+                <span className="small"><b>{t(FEE_LABEL[k], hindi(k).replace(" ₹", ""))}</b> · {typeof fields[k]?.value === "number" ? money(fields[k].value) : "₹" + String(fields[k]?.value)}</span>
+                <select id={`timing-${k}`} aria-label={t(`When is the ${FEE_LABEL[k].toLowerCase()} paid?`, `${hindi(k)} के भुगतान का समय`)} value={String(fields[k]?.timing || "unknown")} onChange={e => setTiming(k, e.target.value)} style={{ maxWidth: 240 }}>
+                  {["deducted_upfront", "paid_separately", "recurring", "later_oneoff", "unknown"].map(time => <option key={time} value={time}>{t(TIMING_LABEL[time], hindi(time))}</option>)}
                 </select>
-              </div>) : null))}
+              </div>))}
             <ScheduleEditor t={t} field={fields.repayment_schedule as unknown as SchedField | undefined}
               emi={typeof fields.emi_amount?.value === "number" ? fields.emi_amount.value : null}
               count={typeof fields.num_instalments?.value === "number" ? fields.num_instalments.value : null}
@@ -494,7 +500,7 @@ export default function Page() {
             <label style={{ display: "inline", marginTop: 8 }}><input id="partial" type="checkbox" checked={ackPartial} onChange={e => { setAckPartial(e.target.checked); markStale(); }} style={{ width: 16 }} /> {t("I accept partial-document risk (some pages failed processing)", "मैं अधूरे दस्तावेज़ का जोखिम स्वीकार करता हूँ (कुछ पृष्ठ पढ़े नहीं गए)")}</label>
             <div style={{ marginTop: 8 }}><button className="btn green" onClick={recalc} disabled={loading}>{t("Recalculate with my corrections", "मेरे सुधारों के साथ फिर गणना करें")}</button></div>
         </fieldset>
-        <div id="disclosures" className="card checklist" data-reveal>
+        <div id="disclosures" tabIndex={-1} className="card checklist" data-reveal>
           <h3><Icon name="checklist"/> {t("Disclosure checklist", "जानकारी की जाँच सूची")}</h3>
           <p className="small">{t("RBI KFS, 15 Apr 2024 · Digital Lending Directions, 8 May 2025", "RBI KFS, 15 अप्रैल 2024 · डिजिटल ऋण निर्देश, 8 मई 2025")}</p>
           {checks.length === 0 ? <p>{t("No checks available.", "कोई जाँच उपलब्ध नहीं है।")}</p> :

@@ -395,6 +395,14 @@ def extract_pages(pages: list[tuple[int, str]], page_info: list[dict]) -> dict:
     F["kfs_validity_days"] = _parse_days(F["kfs_validity"].get("evidence") or "")
     F["kfs_proposal_no"] = _field(pages, [r"proposal[^:0-9]{0,25}[:#]?\s*([A-Za-z0-9/\-]{3,30})"])
     F["repayment_schedule"] = extract_schedule(pages)
+    # Counts and percentages are never written with ₹/Rs, so the currency-marker rule in
+    # _field() would always rate them "medium" and flag them for review even when read
+    # cleanly from a labelled line of a text PDF. Treat a labelled match as high confidence.
+    # (OCR-read values are re-flagged for review just below.)
+    for k in ("num_instalments", "disclosed_apr", "interest_rate", "loan_tenure_months"):
+        f = F.get(k) or {}
+        if f.get("status") == "found" and f.get("confidence") == "medium" and isinstance(f.get("value"), (int, float)):
+            f["confidence"], f["needs_review"] = "high", False
     # Values read by OCR are transcriptions of an image: flag them for review and say so.
     ocr_pages = {p["page"]: p.get("ocr_conf") for p in page_info if "ocr" in str(p.get("mode", "")) and p.get("mode") != "failed"}
     if ocr_pages:

@@ -21,8 +21,8 @@ const terms: Record<string, string> = {
   "KFS proposal number": "KFS प्रस्ताव संख्या", "Sanctioned amount": "स्वीकृत राशि", Tenure: "लोन की अवधि",
   "Repayment instalments (EMI count + amount)": "किस्तों की संख्या और राशि",
   "Interest rate (+ type if shown)": "ब्याज दर और प्रकार",
-  "Fee disclosure: Processing fee": "प्रोसेसिंग फ़ीस", "Fee disclosure: Other charges to RE": "ऋणदाता के अन्य शुल्क",
-  "Fee disclosure: Third-party charges via RE": "तीसरे पक्ष को दिए जाने वाले शुल्क",
+  "Fee disclosure: Processing fee": "प्रोसेसिंग फ़ीस", "Fee disclosure: Other charges by the lender": "ऋणदाता के अन्य शुल्क",
+  "Fee disclosure: Third-party charges collected by the lender": "तीसरे पक्ष को दिए जाने वाले शुल्क",
   "APR figure in KFS": "KFS में दर्ज APR", "APR computation sheet": "APR गणना पत्रक",
   "Amortisation schedule": "किस्तवार मूलधन और ब्याज का विवरण",
   "Grievance officer name": "शिकायत अधिकारी का नाम",
@@ -74,13 +74,15 @@ export function checkHi({ rule, status, detail, detected, value_state }: Check) 
   const found = status === "found";
   const evidence = (detected || "").split(" | ").map(part => part
     .replace(/^found: /, "").replace(/^explicitly disclosed as 0/, "स्पष्ट रूप से 0")
-    .replace(" (evidence: ", " (स्रोत · ").replace(/working_days$/, "कार्य दिवस").replace(/calendar_days$/, "कैलेंडर दिन")).join(" · ");
+    .replace(" (source: ", " (स्रोत · ").replace(/working_days$/, "कार्य दिवस").replace(/calendar_days$/, "कैलेंडर दिन")).join(" · ");
   if (/UNCONFIRMED/.test(detail)) return "AI का सुझाव है। दस्तावेज़ से मिलाकर पुष्टि करें।";
   if (/non-digital/.test(detail)) return "डिजिटल लोन का विकल्प बंद है। यह जाँच लागू नहीं की गई।";
   if (rule.startsWith("Fee disclosure")) {
     if (value_state === "missing") return "शुल्क का उल्लेख नहीं मिला। स्पष्ट रूप से लिखा 0 भी मान्य है। जानकारी न मिलना उल्लंघन का प्रमाण नहीं है।";
     if (!found) return `भुगतान कब होना है, इसकी पुष्टि करें। ${evidence}`;
-    const timing = detail.match(/timing hint: (\w+)/)?.[1];
+    const words: Record<string, string> = { "deducted upfront": "deducted_upfront", "paid separately at signing": "paid_separately",
+      "recurring with each EMI": "recurring", "charged later (one-off)": "later_oneoff" };
+    const timing = words[detail.match(/\(payment: (.+)\)$/)?.[1] || ""];
     return timing ? `${hindi(timing)} · ${evidence}` : evidence;
   }
   if (rule.startsWith("Repayment")) {

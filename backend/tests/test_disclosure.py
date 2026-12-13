@@ -24,8 +24,8 @@ def test_partial_fees_timing_unknown_is_ambiguous():
     f["processing_fee"]["timing"] = "unknown"
     st = _run(f)
     assert st["Fee disclosure: Processing fee"]["status"] == "cannot_verify"
-    assert st["Fee disclosure: Other charges to RE"]["status"] == "not_found"
-    assert st["Fee disclosure: Third-party charges via RE"]["status"] == "not_found"
+    assert st["Fee disclosure: Other charges by the lender"]["status"] == "not_found"
+    assert st["Fee disclosure: Third-party charges collected by the lender"]["status"] == "not_found"
 
 def test_fee_with_known_timing_is_found():
     f = _fields()

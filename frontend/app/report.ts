@@ -7,6 +7,13 @@ export function makeReport(result: Analysis, lang: "en" | "hi", filename: string
   if (!calc) throw new Error(result.calculation_error || "Review the figures before generating a report.");
   const t = (en: string, hi: string) => lang === "hi" ? hi : en;
   const value = (key: string) => fields[key]?.value ?? "—";
+  // ₹50,000 / ₹2,496.21 — Indian grouping, paise only when present.
+  const rs = (n: unknown) => typeof n === "number" && Number.isFinite(n)
+    ? "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }) : "—";
+  const money = (key: string) => rs(fields[key]?.value);
+  const FEE_LABEL: Record<string, string> = { processing_fee: "Processing fee", other_charges_re: "Other charges", third_party_charges: "Third-party charges" };
+  const TIMING: Record<string, string> = { deducted_upfront: "deducted upfront", paid_separately: "paid separately at signing",
+    recurring: "with each EMI", later_oneoff: "charged later (one-off)", unknown: "timing not stated" };
   const heading = (text: string) => ({ text, color: "#423197", fontSize: 15, margin: [0, 12, 0, 4] });
   const table = (body: (string | number)[][], widths: (number | string)[]) => ({
     layout: "lightHorizontalLines",
@@ -27,19 +34,22 @@ export function makeReport(result: Analysis, lang: "en" | "hi", filename: string
     table([
       [t("Item", "मद"), t("Value", "आँकड़ा")],
       [t("Lender", "ऋणदाता"), value("lender_name")],
-      [t("Sanctioned (Rs)", "स्वीकृत राशि ₹"), value("sanctioned_amount")],
-      [t("Net disbursed (Rs)", "मिली राशि ₹"), value("net_disbursed_amount")],
-      [t("EMI (Rs) × count", "मासिक किस्त ₹ × संख्या"), value("emi_amount") + " × " + value("num_instalments")],
+      [t("Sanctioned amount", "स्वीकृत राशि"), money("sanctioned_amount")],
+      [t("Amount received (net disbursed)", "मिली राशि"), money("net_disbursed_amount")],
+      [t("EMI × number of EMIs", "मासिक किस्त × संख्या"), money("emi_amount") + " × " + value("num_instalments")],
       ...["processing_fee", "other_charges_re", "third_party_charges"].map(key => {
         const timing = fields[key]?.timing || "unknown";
-        return [t(key.replaceAll("_", " ") + " (Rs)", hindi(key)), value(key) + " · " + t(timing.replaceAll("_", " "), hindi(timing))];
+        const amount = fields[key]?.value;
+        return [t(FEE_LABEL[key], hindi(key).replace(" ₹", "")),
+          amount == null ? t("Not in document", "दस्तावेज़ में नहीं") : money(key) + " · " + t(TIMING[timing] || timing, hindi(timing))];
       }),
-      [t("Disclosed APR %", "दर्ज APR %"), value("disclosed_apr")],
+      [t("Disclosed APR", "दर्ज APR"), value("disclosed_apr") === "—" ? "—" : value("disclosed_apr") + "%"],
       [t("APR method", "गणना विधि"), payments.length ? t("Dated schedule", "तारीखवार तालिका") : t("Equal monthly EMIs", "समान मासिक किस्तें")],
-      [t("Effective rate % (reference)", "प्रभावी दर % (संदर्भ)"), calc.effective_apr_pct],
-      [t("Difference vs disclosed (pp)", "दर्ज APR से अंतर (प्रतिशत अंक)"), calc.apr_difference_pp ?? "—"],
-      [t("Total repayable (Rs)", "कुल भुगतान ₹"), calc.total_repayable],
-      [t("Repayments minus net (Rs)", "भुगतान और मिली राशि का अंतर ₹"), calc.emi_total_minus_net],
+      [t("Effective rate (reference)", "प्रभावी दर (संदर्भ)"), calc.effective_apr_pct + "%"],
+      [t("Difference vs disclosed APR", "दर्ज APR से अंतर"), calc.apr_difference_pp == null ? "—"
+        : (calc.apr_difference_pp > 0 ? "+" : "") + calc.apr_difference_pp + t(" percentage points", " प्रतिशत अंक")],
+      [t("Total repayable", "कुल भुगतान"), rs(calc.total_repayable)],
+      [t("Total cost (repayments minus amount received)", "भुगतान और मिली राशि का अंतर"), rs(calc.emi_total_minus_net)],
       [t("Extraction", "जानकारी का स्रोत"), t(result.ai_label || "On-device extraction",
         result.ai_label?.startsWith("AI-assisted") ? "AI की सहायता से पढ़ा गया" : "इसी डिवाइस पर पढ़ा गया")],
     ], [222, "*"]),
@@ -49,8 +59,8 @@ export function makeReport(result: Analysis, lang: "en" | "hi", filename: string
   if (payments.length) content.push(
     heading(t("Repayment schedule used for APR", "APR में शामिल भुगतान तालिका")),
     table([
-      ["#", t("When", "समय"), t("Amount (Rs)", "राशि ₹"), t("Type", "प्रकार")],
-      ...payments.map((p, i) => [i + 1, p.when, p.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
+      ["#", t("When", "समय"), t("Amount", "राशि"), t("Type", "प्रकार")],
+      ...payments.map((p, i) => [i + 1, p.when, "₹" + p.amount.toLocaleString("en-IN", { minimumFractionDigits: 2 }),
         t(p.kind, p.kind === "charge" ? "शुल्क" : "किस्त")]),
     ], [30, "*", 115, 110]),
   );
@@ -60,7 +70,7 @@ export function makeReport(result: Analysis, lang: "en" | "hi", filename: string
     content.push(
       { text: t(check.rule, hindi(check.rule)) + " · " + t(check.status.replaceAll("_", " "), hindi(check.status)),
         fontSize: 12, margin: [0, 7, 0, 1], color: "#302461" },
-      { text: t(check.detail, checkHi(check)) },
+      { text: t(check.detail.replace(/^Found\. /, ""), checkHi(check)) },
       { text: check.source, fontSize: 9, color: "#606070" },
     );
   }

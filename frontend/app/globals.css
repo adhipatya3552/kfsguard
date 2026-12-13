@@ -358,3 +358,11 @@ pre:lang(hi) { font-family: Mukta, sans-serif; font-size: 18px; }
 @media (max-width: 365px) {
   .cta-row .btn { width: 100%; }
 }
+
+/* Skip link: hidden until focused by keyboard */
+.skip { position: absolute; left: 12px; top: -60px; z-index: 100; padding: 10px 16px; border-radius: 10px;
+  background: var(--accent, #5b3fd6); color: #fff; font-weight: 600; text-decoration: none; transition: top .2s; }
+.skip:focus { top: 12px; }
+/* Technical diagnostics are available but out of the way */
+.notice .diagnostic { margin-top: 6px; }
+.notice .diagnostic summary { cursor: pointer; font-size: 12.5px; opacity: .8; }

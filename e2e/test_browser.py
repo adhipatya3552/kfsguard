@@ -92,7 +92,7 @@ def main():
 
         # D: Offer E refuses, no old APR
         page.select_option("select", "offer_E_incomplete_schedule.pdf")
-        page.wait_for_selector("text=REFUSED", timeout=20000)
+        page.wait_for_selector(".notice.err[role=alert]", timeout=20000)  # raw REFUSED text sits in "Technical details"
         check("D action points to missing EMI", page.get_attribute(".next", "href") == "#emi_amount")
         check("D E refuses", "REFUSED" in page.content())
         check("D no stale APR shown", "~26.77%" not in page.content() and "~24.48%" not in page.content())
@@ -109,7 +109,7 @@ def main():
         upath = TMP / "unknown_fee.pdf"
         doc.save(upath)
         page.set_input_files('input[type="file"]', str(upath))
-        page.wait_for_selector("text=UNKNOWN payment timing", timeout=20000)
+        page.wait_for_selector("text=Choose when the fee is paid", timeout=20000)
         check("E fee timing action", page.get_attribute(".next", "href") == "#timing-processing_fee")
         check("E unknown fee blocks APR", "UNKNOWN" in page.content())
 
@@ -185,7 +185,7 @@ def main():
         check("I PDF has schedule table + edited APR", "Repayment schedule used for APR" in stxt and "30.176" in stxt and "9,000.00" in stxt)
         page.click("text=Clear schedule (use EMI × count)")
         page.click("text=Recalculate with my corrections")
-        page.wait_for_selector("text=REFUSED", timeout=20000)
+        page.wait_for_selector(".notice.err[role=alert]", timeout=20000)  # raw REFUSED text sits in "Technical details"
         check("I clearing the schedule falls back to the old safe refusal", "REFUSED" in page.content() and not hero())
 
         # J: OCR - scanned PDF and phone photo
