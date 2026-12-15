@@ -9,9 +9,10 @@ Live: https://kfsguard-adhipatya.vercel.app · Code: https://github.com/adhipaty
 - Disclosure checklist (now including contingent charges and the APR computation sheet), English and Hindi explanations, clarification letter and PDF report.
 
 ## Verified on 15 December 2026
-- Backend: **202 tests pass** (`.venv\Scripts\python -m pytest backend/tests -q`, run from `KFSGuard/`).
+- Backend: **208 tests pass** (`.venv\Scripts\python -m pytest backend/tests -q`, run from `KFSGuard/`).
 - Browser: **67 Playwright checks pass** against the production build and against the live site, including offline analysis with zero network requests and a blocked outside upload.
 - Sample I (RBI's own APR illustration in the official layout) reads every row and gives ~17.10% against RBI's 17.07% (RBI used the unrounded instalment ₹969.73; the form prints ₹970).
+- Real bank forms (Jana SFB, IDFC FIRST, CSB; public, blank): no invented figures. Jana's form filled with test figures printed as a separate layer is read completely, and gives the printed 17.17% once the net amount and fee timing are entered. The test exposed and fixed: reading in file order instead of page position, footnote markers read as values, values borrowed from the next line, label text taken as a lender/officer name. Rebuilt cases are pinned in `backend/tests/test_real_layouts.py`.
 
 ## Known limitations
 - All samples are synthetic; real lender KFS documents still need a consented pilot. KFSGuard is not RBI-certified and does not guarantee legal compliance; a missing field is not proof of non-compliance.

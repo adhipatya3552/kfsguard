@@ -78,18 +78,35 @@ async function recognize(ocr, image, page, mode) {
   return { page, mode, text: best.text, ocr_conf: best.confidence };
 }
 
+// Rebuild lines by position on the page, top to bottom and left to right, as a person reads.
+// Lenders often print the figures onto a ready-made KFS form as a separate layer, so in file
+// order every value comes after every label; reading by position puts each value beside its label.
+// backend/extraction.py (_page_lines) does the same for the optional native service.
+export function layoutText(items) {
+  const parts = items
+    .filter(item => "str" in item && item.str.trim())
+    .map(item => ({ str: item.str.trim(), x: item.transform[4], y: item.transform[5], h: Math.abs(item.height) || 8 }))
+    .sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines = [];
+  for (const part of parts) {
+    const line = lines[lines.length - 1];
+    // Same line when the baselines are within half the taller text: a figure printed onto a form
+    // a few points off its label still belongs to that row.
+    if (line && Math.abs(line.y - part.y) <= Math.max(2, Math.max(line.h, part.h) * 0.5)) line.parts.push(part);
+    else lines.push({ y: part.y, h: part.h, parts: [part] });
+  }
+  return lines.map(line => {
+    // Drop footnote markers: a 1-2 character digit token, much smaller than the line's text and raised.
+    const tall = line.parts.reduce((a, b) => (b.h > a.h ? b : a));
+    const kept = line.parts.filter(p => !(/^[\d*†‡]{1,2}$/.test(p.str) && p.h <= tall.h * 0.7 && p.y - tall.y >= tall.h * 0.2));
+    return kept.sort((a, b) => a.x - b.x).map(p => p.str).join("   ");
+  }).filter(Boolean).join("\n");
+}
+
 async function readPage(ocr, pdfPage) {
   const page = pdfPage.pageNumber;
   const { items } = await pdfPage.getTextContent();
-  let text = "";
-  let previousY;
-  for (const item of items) {
-    if (!("str" in item)) continue;
-    const y = item.transform[5];
-    if (previousY != null && Math.abs(y - previousY) > Math.max(3, item.height * 0.55)) text += "\n";
-    text += item.str + (item.hasEOL ? "\n" : " ");
-    previousY = item.hasEOL ? undefined : y;
-  }
+  const text = layoutText(items);
   if (text.trim().length >= 30) return { page, mode: "text", text };
   const { width, height } = pdfPage.getViewport({ scale: 1 });
   const { canvas, scale } = canvasFor(width, height, 300 / 72);
