@@ -1,0 +1,7 @@
+# Sample documents and images are binary: never convert line endings.
+*.pdf binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.ttf binary
+*.gz binary
