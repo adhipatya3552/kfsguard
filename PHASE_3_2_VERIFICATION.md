@@ -1,5 +1,7 @@
 # PHASE 3.2 VERIFICATION — KFSGuard integrity hardening
 
+> **Historical record (13 November 2026).** This describes the project before OCR, dated schedules, browser-only processing and RBI-format support were added. For the current state and test results see `PROJECT_STATUS.md`.
+
 Date: 2026-11-13. Scope: final bounded engineering pass, no rebuild, no new idea, zero paid tech, isolated venv only.
 
 ## 1. Defects discovered (by inspection + testing)

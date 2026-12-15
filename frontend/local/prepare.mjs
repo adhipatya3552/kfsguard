@@ -24,7 +24,7 @@ for (const file of ["reader.mjs", "engine.js", "bridge.py", "Mukta-Regular.ttf",
 const offers = [
   "offer_A_fee_heavy.pdf", "offer_B_zero_fee.pdf", "offer_C_missing_grievance.pdf",
   "offer_D_missing_charges.pdf", "offer_E_incomplete_schedule.pdf", "offer_F_irregular_schedule.pdf",
-  "offer_G_scanned_copy_of_A.pdf", "offer_H_phone_photo_of_B.jpg",
+  "offer_G_scanned_copy_of_A.pdf", "offer_H_phone_photo_of_B.jpg", "offer_I_RBI_format.pdf",
 ];
 const snapshot = "local/standalone.json.gz";
 let bundle;

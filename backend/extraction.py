@@ -5,7 +5,25 @@ AI only fills missing/uncertain fields with evidence validated against source te
 from __future__ import annotations
 import re, io
 
-NUM = r"([\d,]+(?:\.\d+)?)"
+# A number must start with a digit: a bare "," in "principal, in case" is not an amount.
+NUM = r"(\d[\d,]*(?:\.\d+)?)"
+
+
+def _page_lines(page) -> str:
+    """Page text with table rows kept on one line, the same way the browser reader
+    (frontend/local/reader.mjs) joins PDF.js items: words in content order, a new line only
+    when the baseline moves. get_text("text") would put every table cell on its own line,
+    which separates a KFS label such as 'Sanctioned Loan amount' from its value."""
+    words = page.get_text("words", sort=False) or []
+    out, prev_y = [], None
+    for x0, y0, x1, y1, word, *_ in words:
+        if prev_y is not None and abs(y1 - prev_y) > max(3.0, (y1 - y0) * 0.55):
+            out.append("\n")
+        elif out:
+            out.append(" ")
+        out.append(word)
+        prev_y = y1
+    return "".join(out)
 
 
 def _get_text_pdf(data: bytes) -> tuple[list[tuple[int, str]], list[dict]]:
@@ -26,7 +44,7 @@ def _get_text_pdf(data: bytes) -> tuple[list[tuple[int, str]], list[dict]]:
     pages, info = [], []
     for i, page in enumerate(doc):
         try:
-            t = page.get_text("text") or ""
+            t = _page_lines(page)
         except Exception:
             t, status = "", "failed"
             pages.append((i + 1, t)); info.append({"page": i + 1, "mode": status})
@@ -265,7 +283,10 @@ def _field(pages, patterns: list[str], num: bool = False):
     for p in patterns:
         v, ev, pg, ctx = _search_pages(p, pages)
         if v is not None and v != "":
-            conf = "high" if ("₹" in (ev or "") or "Rs" in (ev or "")) else "medium"
+            if num and _num(v) is None:
+                continue  # matched text that is not a number: try the next label pattern
+            # RBI's KFS format labels amounts '(in Rupees)' instead of printing the rupee sign.
+            conf = "high" if ("₹" in (ev or "") or "Rs" in (ev or "") or "rupees" in (ev or "").lower()) else "medium"
             return {"value": _num(v) if num else v, "raw": v, "evidence": ev, "context": ctx,
                     "page": pg, "confidence": conf, "status": "found", "needs_review": conf == "medium"}
     return {"value": None, "raw": None, "evidence": None, "context": None, "page": None,
@@ -312,6 +333,65 @@ def _fee_timing_for(field: dict) -> str:
     return "unknown"
 
 
+_NUM_TOKEN = re.compile(r"(?<![\d.,])\d[\d,]*(?:\.\d+)?(?![\d.,]*\d)")
+
+
+def _instalment_table(pages: list[tuple[int, str]]) -> dict:
+    """RBI KFS Annex A item 5 is a header row ('Type of instalments | Number of EPIs | EPI (Rs) |
+    Commencement of repayment, post sanction') with the values in the row below. Map the numbers
+    of the value row to the numeric columns in header order. Returns {} unless the result is sane."""
+    cols_rx = {"count": r"(?:number|no\.?|nos\.?) of e[mp]is", "amount": r"\be[mp]i\s*\((?:₹|rs\.?|in rupees|in ₹|inr)\)",
+               "start": r"commencement of repayment"}
+    for pg, text in pages:
+        lines = text.splitlines()
+        for i, ln in enumerate(lines[:-1]):
+            low = ln.lower()
+            pos = {k: m.start() for k, rx in cols_rx.items() if (m := re.search(rx, low))}
+            if "count" not in pos or "amount" not in pos:
+                continue
+            # The browser reader can leave an empty line between the header row and the value row.
+            nxt = next((l for l in lines[i + 1:i + 4] if l.strip()), "")
+            nums = _NUM_TOKEN.findall(nxt)
+            order = sorted(pos, key=pos.get)
+            if len(nums) < 2 or len(nums) > len(order):
+                return {}
+            got = dict(zip(order, nums))
+            count, amount = _num(got.get("count")), _num(got.get("amount"))
+            if count is None or amount is None or count != int(count) or not 1 <= count <= 600 or amount <= 0:
+                return {}
+            evidence = f"{ln.strip()} | {nxt.strip()}"[:200]
+            ctx = "\n".join(lines[max(0, i - 2):i + 3])[:300]
+            # The EPI column is explicitly a rupee column ('EPI (Rs)' / 'EPI (₹)').
+            mk = lambda v, raw: {"value": v, "raw": raw, "evidence": evidence, "context": ctx, "page": pg,
+                                 "confidence": "high", "status": "found", "needs_review": False,
+                                 "read_from": "instalment table (header row + value row)"}
+            return {"num_instalments": mk(count, got["count"]), "emi_amount": mk(amount, got["amount"])}
+    return {}
+
+
+def _infer_deducted_fees(F: dict) -> None:
+    """RBI defines net disbursed = sanctioned amount - fees/charges (Annex B row 7). When the KFS states
+    no timing for its fees but sanctioned - net equals them to the paisa, they were deducted upfront.
+    Any other case keeps 'unknown', so the user is still asked."""
+    try:
+        sanc = float(F["sanctioned_amount"]["value"]); net = float(F["net_disbursed_amount"]["value"])
+    except (TypeError, ValueError, KeyError):
+        return
+    fees = [F[k] for k in ("processing_fee", "other_charges_re", "third_party_charges")
+            if isinstance(F.get(k, {}).get("value"), (int, float)) and F[k]["value"] > 0]
+    unknown = [f for f in fees if f.get("timing") == "unknown"]
+    if not unknown or any(f.get("timing") not in ("unknown", "deducted_upfront") for f in fees):
+        return
+    if abs((sanc - net) - sum(f["value"] for f in fees)) < 0.01:
+        for f in unknown:
+            f["timing"] = "deducted_upfront"
+            f["timing_inferred"] = "sanctioned amount minus net disbursed equals the listed fees"
+        # Three independent figures agree to the paisa, so none of them needs a separate review flag.
+        for f in fees + [F["sanctioned_amount"], F["net_disbursed_amount"]]:
+            if f.get("status") == "found" and f.get("confidence") == "medium":
+                f["confidence"], f["needs_review"] = "high", False
+
+
 TIMING_LABEL = {
     "deducted_upfront": "deducted upfront (already reflected in net disbursed)",
     "paid_separately": "paid separately at signing (add to day-0 cashflow to include)",
@@ -338,14 +418,33 @@ def extract_pages(pages: list[tuple[int, str]], page_info: list[dict]) -> dict:
     F: dict = {}
     F["lender_name"] = _field(pages, [r"(?:lender|bank|nbfc|finance)[\s:]*([A-Za-z][A-Za-z0-9 .&()\-]{2,60})"])
     CUR = r"(?:Rs\.?|₹|INR)\s?"
-    F["sanctioned_amount"] = _field(pages, [rf"sanctioned[^\n₹]{{0,40}}?{CUR}{NUM}", rf"sanctioned[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
-    F["net_disbursed_amount"] = _field(pages, [rf"net disbursed[^\n₹]{{0,40}}?{CUR}{NUM}", rf"net disbursed[^0-9₹]{{0,25}}₹?\s?{NUM}",
-                                               rf"net amount[^\n₹]{{0,40}}?{CUR}{NUM}", rf"net amount[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
-    F["interest_rate"] = _field(pages, [rf"(?:interest rate|rate of interest)[^0-9]{{0,25}}({NUM})\s?%"], True)
+    # RBI's KFS format (Annex A/B) writes labels such as 'Net disbursed amount (1-6) (in Rupees) 19,600'
+    # or 'Rate of Interest (Sl No. 6 of the KFS template - Part 1) 15%'. GAP lets a label reach its
+    # value on the same line across words and whole bracketed notes (which may contain row numbers),
+    # never across a bare digit; VAL refuses a number that is itself a row reference like '1-6'.
+    GAP = r"(?:[^0-9₹\n(]|\([^)\n]{0,70}\)){0,90}?"
+    VAL = rf"(?:{CUR})?(?<![\d(])({NUM[1:-1]})(?![\d,]*\s*[-–]\s*\d)"
+    F["sanctioned_amount"] = _field(pages, [rf"sanctioned[^\n₹]{{0,40}}?{CUR}{NUM}", rf"sanctioned{GAP}{VAL}",
+                                            rf"sanctioned[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
+    F["net_disbursed_amount"] = _field(pages, [rf"net disbursed[^\n₹(]{{0,40}}?{CUR}{NUM}", rf"net disbursed{GAP}{VAL}",
+                                               rf"net amount[^\n₹(]{{0,40}}?{CUR}{NUM}", rf"net amount{GAP}{VAL}"], True)
+    F["interest_rate"] = _field(pages, [rf"(?:interest rate|rate of interest){GAP}({NUM[1:-1]})\s?%",
+                                        rf"(?:interest rate|rate of interest)[^0-9]{{0,25}}({NUM})\s?%"], True)
     F["interest_rate_type"] = _field(pages, [r"(fixed|floating|hybrid)"])
     F["loan_tenure_months"] = _field(pages, [rf"(?:tenure|loan term|loan tenure)[^0-9]{{0,25}}({NUM})\s?(?:months|month|mo)\b"], True)
-    F["emi_amount"] = _field(pages, [rf"emi amount[^\n₹]{{0,40}}?{CUR}{NUM}", rf"emi amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"instalment amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"\bemi\b\s*:\s*₹\s?{NUM}"], True)
-    F["num_instalments"] = _field(pages, [rf"(?:number of|no\.? of)[^0-9]{{0,40}}(?:emis|epis|instalments)[^0-9]{{0,25}}({NUM})"], True)
+    if F["loan_tenure_months"]["value"] is None:
+        # 'Loan term (year/months/days): 2 years' -> 24 months. Days are left unconverted (no guessing).
+        yrs = _field(pages, [rf"(?:tenure|loan term|loan tenure){GAP}({NUM[1:-1]})\s?(?:years?|yrs?)\b"], True)
+        if isinstance(yrs.get("value"), (int, float)) and 0 < yrs["value"] <= 50:
+            yrs["value"] = round(yrs["value"] * 12, 4)
+            F["loan_tenure_months"] = yrs
+    table = _instalment_table(pages)
+    F["emi_amount"] = table.get("emi_amount") or _field(pages, [
+        rf"emi amount[^\n₹]{{0,40}}?{CUR}{NUM}", rf"emi amount[^0-9₹]{{0,25}}₹?\s?{NUM}", rf"instalment amount[^0-9₹]{{0,25}}₹?\s?{NUM}",
+        rf"\bemi\b\s*:\s*₹\s?{NUM}", rf"amount of each e[mp]i{GAP}{VAL}",
+        rf"\be[mp]i\s*\((?:₹|rs\.?|in rupees|in ₹|inr)\)[ \t:]*{VAL}"], True)
+    F["num_instalments"] = table.get("num_instalments") or _field(pages, [
+        rf"(?:number of|no\.? of)[^0-9]{{0,40}}(?:emis|epis|instalments)[^0-9]{{0,25}}({NUM})"], True)
     # OCR sometimes drops the capital I in EMIs or reads it as a lowercase L.
     # Require an EMI amount on the same scan and keep the original evidence.
     if F["num_instalments"]["value"] is None and F["emi_amount"]["value"] is not None:
@@ -356,14 +455,26 @@ def extract_pages(pages: list[tuple[int, str]], page_info: list[dict]) -> dict:
             if sum(len(re.findall(label, text, re.IGNORECASE)) for _, text in scanned) == 1:
                 F["num_instalments"] = _field(scanned, [label], True)
     F["processing_fee"] = _field(pages, [rf"processing fee[^\n₹]{{0,40}}?{CUR}{NUM}", rf"processing fee[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
-    F["other_charges_re"] = _field(pages, [rf"other charges[^\n₹]{{0,40}}?{CUR}{NUM}", rf"other charges[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
-    F["third_party_charges"] = _field(pages, [rf"third[- ]party[^0-9₹]{{0,40}}₹?\s?{NUM}", rf"insurance (?:charges?)?[^0-9₹]{{0,25}}₹?\s?{NUM}"], True)
+    # Fee values must sit on the label's own line: in a KFS table the next line is another row
+    # ('Valuation fees NA' must not borrow the number from the row below).
+    F["other_charges_re"] = _field(pages, [rf"other charges[^\n₹]{{0,40}}?{CUR}{NUM}", rf"other charges{GAP}{VAL}"], True)
+    F["third_party_charges"] = _field(pages, [rf"third[- ]party{GAP}{VAL}", rf"insurance (?:charges?)?[^0-9₹\n]{{0,25}}₹?\s?{NUM}"], True)
+    # A fee row that says 'NA' / 'Nil' is an explicit zero, not a missing disclosure.
+    NIL = r"[ \t:\-]*(n\.?a\.?|nil|not applicable)[ \t]*$"
+    for fk, label in (("processing_fee", r"processing fees?"), ("third_party_charges", r"insurance charges?"),
+                      ("other_charges_re", r"any other\s*\(please specify\)")):
+        if F[fk].get("value") is None:
+            z = _field(pages, [rf"(?mi)^[^\n]*?{label}(?:[ \t]+one-?time|[ \t]+recurring)?{NIL}"])
+            if z.get("value") is not None:
+                z.update({"value": 0.0, "confidence": "high", "needs_review": False})
+                F[fk] = z
     for fk in ("processing_fee", "other_charges_re", "third_party_charges"):
         if F[fk].get("value") is not None:
             F[fk]["timing"] = _fee_timing_for(F[fk])
             F[fk]["timing_question"] = TIMING_QUESTION[fk]
         else:
             F[fk]["timing"] = "unknown"
+    _infer_deducted_fees(F)
     F["disclosed_apr"] = _field(pages, [rf"\bapr\b[^0-9]{{0,25}}({NUM})\s?%"], True)
     F["grievance_officer"] = _field(pages, [r"grievance officer[^:0-9]{0,40}:\s*([A-Za-z .]{3,60})", r"grievance[^:0-9]{0,40}:\s*([A-Za-z .]{3,60})"])
     # Grievance contact: prefer address inside grievance section (linked), else doc-wide unlinked
@@ -393,7 +504,16 @@ def extract_pages(pages: list[tuple[int, str]], page_info: list[dict]) -> dict:
     F["cooling_off_days"] = _parse_days(F["cooling_off"].get("evidence") or "")
     F["kfs_validity"] = _field(pages, [r"(validity[^.\n]{0,150})", r"(valid for[^.\n]{0,120})"])
     F["kfs_validity_days"] = _parse_days(F["kfs_validity"].get("evidence") or "")
-    F["kfs_proposal_no"] = _field(pages, [r"proposal[^:0-9]{0,25}[:#]?\s*([A-Za-z0-9/\-]{3,30})"])
+    # 'Loan proposal/ account No. HL/2026/00123' keeps its leading letters.
+    F["kfs_proposal_no"] = _field(pages, [
+        r"proposal(?:\s*/\s*account)?\s*(?:no\.?|number)\s*[:#.]?\s*([A-Za-z0-9][A-Za-z0-9/\-]{2,30})",
+        r"proposal[^:0-9]{0,25}[:#]?\s*([A-Za-z0-9/\-]{3,30})"])
+    F["apr_computation_sheet"] = _field(pages, [r"((?:computation|calculation) of (?:the )?(?:apr|annual percentage rate)[^\n]{0,60})"])
+    # Annex B totals: used only to cross-check EPI x number of EPIs, never in the APR itself.
+    F["total_amount_payable"] = _field(pages, [rf"total amount to be paid{GAP}{VAL}"], True)
+    # Annex A Part 1 item 10: contingent charges (not part of APR, but a required disclosure).
+    F["penal_charges"] = _field(pages, [r"(?m)^[^\n]*?(?<!other )penal charges?(?:,? if any)?(?:,? in case of delayed payment)?[ \t:\-]*([^\n]{1,100})$"])
+    F["foreclosure_charges"] = _field(pages, [r"(?m)^[^\n]*?(?:fore-?closure|pre-?payment) charges?(?:,? if applicable)?[ \t:\-]*([^\n]{1,100})$"])
     F["repayment_schedule"] = extract_schedule(pages)
     # Counts and percentages are never written with ₹/Rs, so the currency-marker rule in
     # _field() would always rate them "medium" and flag them for review even when read
@@ -713,6 +833,7 @@ _DATE_RX = (r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{4}|"
             r"\d{1,2}[\s\-](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\-,]+\d{4})")
 _AMT_RX = r"(?:rs\.?|₹|inr)\s?([\d,]+(?:\.\d{1,2})?)"
 _SCHED_HEAD = re.compile(r"(repayment|amortisation|amortization|instal+ment|payment)\s+schedule", re.I)
+_AMORT_ROW = re.compile(r"(\d{1,3})\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)(?:\s+([\d,]+(?:\.\d+)?))?\s*")
 _CHARGE_WORDS = re.compile(r"\b(fee|charge|charges|premium|insurance|maintenance|stamp|documentation)\b", re.I)
 
 
@@ -751,7 +872,7 @@ def extract_schedule(pages: list[tuple[int, str]]) -> dict:
     full = "\n".join(t for _, t in pages)
     dm = re.search(r"(?:disburs\w*|loan)\s+date[^0-9a-z]{0,10}(?:[:\-]\s*)?" + _DATE_RX, full, re.I)
     disb = parse_date(dm.group(1)) if dm else None
-    rows, ambiguous, in_section, page_of_head = [], [], False, None
+    rows, ambiguous, in_section, page_of_head, amort = [], [], False, None, []
     for pg, text in pages:
         for raw in text.splitlines():
             ln = raw.strip()
@@ -763,6 +884,20 @@ def extract_schedule(pages: list[tuple[int, str]]) -> dict:
             if not in_section:
                 continue
             low = ln.lower()
+            # Amortisation table row (RBI Annex C): 'No. | Outstanding principal | Principal | Interest |
+            # Instalment', or without the balance column. Accepted only when principal + interest add up
+            # to the instalment, so a misaligned column can never pass as a payment.
+            am = _AMORT_ROW.fullmatch(re.sub(r"(?:rs\.?|₹|inr)\s?", "", low))
+            if am:
+                nums = [_amount(x) for x in am.groups() if x is not None]
+                k, (p_, i_, e_) = int(nums[0]), nums[-3:]
+                if None not in (p_, i_, e_) and 1 <= k <= 600 and e_ > 0 and abs(p_ + i_ - e_) <= max(1.0, 0.002 * e_):
+                    amort.append((k, nums[1] if len(nums) == 5 else None, p_))
+                    rows.append({"month": k, "amount": e_, "kind": "instalment", "label": ln[:80],
+                                 "evidence": ln[:200], "page": pg, "from": "amortisation table"})
+                else:
+                    ambiguous.append(ln)
+                continue
             kind = "charge" if _CHARGE_WORDS.search(low) else "instalment"
             amts = re.findall(_AMT_RX, low)
             # Month range: "Months 7-24: Rs 3,300 per month" / "Month 7 to 24 ..."
@@ -801,6 +936,15 @@ def extract_schedule(pages: list[tuple[int, str]]) -> dict:
             # plain prose (no amount) ends nothing and is ignored.
             if amts and not re.match(r"(total|sum)\b", low):
                 ambiguous.append(ln)
+    if amort:
+        # Use an amortisation table only when it is the whole loan: instalments 1..N in order, at least
+        # two, and (with a balance column) principal repayments that add up to the opening balance.
+        ks, first_bal, n_am = [a[0] for a in amort], amort[0][1], len(amort)
+        complete = ks == list(range(1, n_am + 1)) and n_am >= 2
+        if complete and first_bal:
+            complete = abs(sum(a[2] for a in amort) - first_bal) <= max(1.0 * n_am, 0.005 * first_bal)
+        if not complete:
+            ambiguous.append(f"amortisation table is incomplete or out of order ({n_am} row(s) read)")
     if not rows and not ambiguous:
         return empty
     out = {"value": rows or None, "status": "found" if rows and not ambiguous else "ambiguous",

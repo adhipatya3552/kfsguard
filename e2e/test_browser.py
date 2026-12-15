@@ -249,6 +249,19 @@ def main():
               "Tenure" not in stxt and "लोन की अवधि" in stxt and "[प्रस्ताव संख्या]" in stxt and "प्रस्ताव — " not in stxt)
         page.click('.nav button[lang="en"]')
         page.wait_for_selector('html[lang="en"]')
+        # S: RBI's official KFS format (Annex A/B/C) with RBI's own APR illustration
+        page.select_option("select", "offer_I_RBI_format.pdf")
+        page.wait_for_selector("text=offer_I_RBI_format.pdf", timeout=60000)
+        page.wait_for_selector("#results:not(.is-reading) .apr-hero", timeout=60000)
+        apr_i = page.inner_text("#results .apr-hero")
+        check("S official RBI format -> APR ~17.1% (RBI: 17.07%)", "17.099%" in apr_i, apr_i[:80])
+        check("S EPI table, row references and fees read",
+              page.get_by_label("EMI Rs").input_value() == "970" and page.get_by_label("EMIs", exact=True).input_value() == "24"
+              and page.get_by_label("Net received Rs").input_value() == "19600"
+              and page.locator(".notice.err[role=alert]").count() == 0)
+        chk = page.inner_text("#disclosures")
+        check("S contingent charges and APR sheet found", "Contingent charges" in chk and "2% per month" in chk
+              and "APR computation sheet is included" in chk)
         ctx.set_offline(False)
         page.wait_for_timeout(1000)
         check("No requests during OCR or on reconnect", not requests, str(requests))

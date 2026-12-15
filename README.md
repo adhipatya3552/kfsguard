@@ -40,6 +40,7 @@ Two loan offers with the same advertised interest rate can have different borrow
 How it works:
 
 - 📄 **Upload a KFS** (PDF/JPG/PNG) or pick a built-in synthetic sample — no file browsing needed
+- 🏛️ **RBI's official KFS format** — reads the standard Annex A form (EPI table, "(in Rupees)" labels, fee table, contingent charges), the Annex B APR sheet and the Annex C repayment table
 - 📷 **Scans and phone photos** — Tesseract OCR (English; Hindi on Devanagari pages) with orientation fix; every OCR-read figure is flagged for review
 - 📅 **Irregular schedules** — step-up/step-down EMIs, skipped months, balloon payments and later one-off charges via a dated-cashflow APR
 - 🔍 **Evidence-traced extraction** — every figure carries its source snippet, page number, and confidence
@@ -69,6 +70,7 @@ How it works:
 2. Compare A vs B → same EMI, ₹3,000 fee difference.
 3. Change net to 46000 and sanctioned to 49000 to keep the ₹3,000 fee consistent. Recalculate and verify **~26.77%** in the downloaded report.
 4. `offer_E_incomplete_schedule.pdf` → refuses with a named reason instead of guessing.
+5. `offer_I_RBI_format.pdf` → a KFS laid out exactly like RBI's official form, using RBI's own worked example (₹20,000, ₹400 fees, 24 × ₹970). KFSGuard reads every row and gets **~17.10%** against RBI's **17.07%** (RBI computed with the unrounded instalment ₹969.73; the form prints ₹970).
 
 ---
 
@@ -83,7 +85,8 @@ How it works:
 | 💰 **Fee Timing (5 states)** | deducted_upfront / paid_separately / recurring / later_oneoff / unknown — user-correctable; unknown positives block APR; separate/recurring reconciled to the paise |
 | 📷 **OCR for scans & photos** | Tesseract.js reads images and rendered PDF pages with bundled English and Hindi models. Check flagged figures against the document. |
 | 📅 **Dated / irregular schedule APR** | Schedule read from the KFS (month rows, month ranges, dated rows) or entered in the editor; IRR over (time, amount) with the same monthly-IRR × 12 convention, exactly equal to Annex B for equal EMIs; later one-off fees reconciled to charge rows to the paisa; ambiguous schedule tables refused, never guessed |
-| 📋 **Disclosure Checklist** | found / not_found / cannot_verify per rule, with RBI circular provision cited; validity vs cooling-off kept separate; calendar days never accepted as working days |
+| 🏛️ **Official RBI KFS format** | Annex A labels (Sanctioned Loan amount (in Rupees), Number of EPIs, EPI (₹), loan term in years, fee table payable to the RE / third party, NA rows as explicit zero), row references such as "(1-6)" never read as amounts, Annex B total cross-checked against EPI × count, Annex C amortisation table used only when it is complete and each row adds up |
+| 📋 **Disclosure Checklist** | found / not_found / cannot_verify per rule, with RBI circular provision cited (now including contingent charges and the APR computation sheet); validity vs cooling-off kept separate; calendar days never accepted as working days |
 | 🛡️ **Partial-Document Safety** | Failed OCR pages tracked per page, block APR until reprocessed or explicitly acknowledged (PDF marked PROVISIONAL) |
 | 🌐 **Hindi + English** | Explanations, clarification letter, and PDF report in both languages (bundled Mukta font) |
 | 📄 **Validated PDF Reports** | The browser worker recalculates APR from the current fields before PDF generation |
@@ -98,7 +101,7 @@ Browser (Next.js)
    ├─ Pyodide worker → shared Python extraction, APR, disclosures and explanations
    └─ pdfmake → local PDF from a fresh calculation
 
-Optional FastAPI service (backend/app.py)FastAPI backend (backend/app.py)
+Optional FastAPI service (backend/app.py)
    ├─ GET  /health ............ service + Tesseract/Ollama availability
    ├─ POST /extract ........... fields + per-page processing report
    ├─ POST /calculate ......... APR from raw numbers (utility path)
@@ -115,7 +118,7 @@ backend/finance.py ...... deterministic APR engine: equal-EMI (Newton-Raphson + 
                           (calculate_schedule_apr); AprError REFUSED on bad input
 backend/disclosure.py ... rule checks vs RBI KFS circular 15-Apr-2024 + Digital Lending Directions 8-May-2025
 backend/explain.py ....... deterministic EN/HI templates + clarification letter
-_report_pdf (app.py) .... ReportLab platypus PDF (system Mangal font for Devanagari), EN or HI
+_report_pdf (app.py) .... ReportLab PDF for the optional API (Mangal on Windows, FreeSans on Linux); the website builds its PDF with pdfmake
 ```
 
 ---
@@ -149,18 +152,20 @@ KFSGuard/
 │   ├── finance.py             # Deterministic APR engine (monthly IRR × 12)
 │   ├── disclosure.py          # KFS disclosure rule checks
 │   ├── explain.py             # EN/HI explanation templates + lender letter
-│   ├── gen_samples.py         # Synthetic KFS fixture generator
+│   ├── gen_samples.py         # Synthetic samples A–H
+│   ├── gen_sample_rbi_format.py  # Sample I in RBI's official KFS format
 │   ├── requirements.txt       # Pinned free dependencies
-│   ├── samples/               # 5 synthetic demo PDFs (A–E)
-│   └── tests/                 # 12 test modules (APR, extraction, AI, disclosure, API, reports, security)
+│   ├── samples/               # 9 synthetic samples (A–I): text PDFs, a scan, a phone photo, RBI format
+│   └── tests/                 # 14 test modules (APR, extraction, RBI format, OCR, schedules, disclosure, API, reports, security)
 ├── frontend/
 │   ├── app/page.tsx           # Upload → extract → edit → recalculate → report UI
-│   ├── app/layout.tsx / globals.css
-│   └── package.json           # Next 16 + React 19 (v0.3.2)
+│   ├── app/Hero.tsx, ScheduleEditor.tsx, report.ts, language.ts, guidance.ts, localTools.ts
+│   ├── local/                 # Browser runtime: PDF.js/Tesseract.js reader, Pyodide engine, bundle script
+│   └── package.json           # Next 16 + React 19
 ├── e2e/
-│   └── test_browser.py        # Offline Playwright journey against the production UI
-├── PHASE_3_2_VERIFICATION.md  # Full verification evidence trail
-├── PROJECT_STATUS.md          # Frozen acceptance status + run commands
+│   └── test_browser.py        # 67 offline Playwright checks against the production UI
+├── PHASE_3_2_VERIFICATION.md  # Historical verification trail (November 2026)
+├── PROJECT_STATUS.md          # Current status, verification results and run commands
 └── README.md
 ```
 
@@ -229,7 +234,7 @@ npm run typecheck
 npm run build
 ```
 
-Test files cover: APR benchmarks (Annex B 17.07 / A 24.48 / B 18.0), extraction, AI evidence validation (incl. adversarial cases), disclosure rules, fee reconciliation, day-unit safety, partial-document integrity, API security, and report validity.
+Current results: **202 backend tests** and **67 browser checks** pass (the browser checks also run against the live site with `KFS_BASE_URL=https://kfsguard-adhipatya.vercel.app`). Test files cover: APR benchmarks (Annex B 17.07 / A 24.48 / B 18.0), RBI's official KFS format, extraction, OCR, dated schedules, AI evidence validation (incl. adversarial cases), disclosure rules, fee reconciliation, day-unit safety, partial-document integrity, API security, report validity, offline operation and the browser's upload block.
 
 ---
 
@@ -247,12 +252,14 @@ All synthetic, fictional, clearly watermarked — in `backend/samples/`:
 | `offer_F_irregular_schedule.pdf` | Step-up EMIs (₹2,000 × 6, then ₹3,300 × 18) + ₹500 charge at month 12 → **18.503%** via dated schedule |
 | `offer_G_scanned_copy_of_A.pdf` | Image-only scan of Offer A → OCR → same **24.48%** |
 | `offer_H_phone_photo_of_B.jpg` | Tilted, noisy phone photo of Offer B → OCR → same **18.00%** |
+| `offer_I_RBI_format.pdf` | RBI's official KFS layout (Annex A Part 1 and 2, Annex B APR sheet, Annex C repayment table) with RBI's illustration figures → **~17.10%** (RBI: 17.07%) |
 
 ---
 
 ## ⚠️ Known Limitations
 
-- Irregular schedules need the schedule printed in a recognised shape (month rows, month ranges, or dated rows with one amount each) or entered in the editor; multi-column amortisation tables are refused as ambiguous rather than guessed.
+- Real lender KFS documents have not been tested yet: all samples are synthetic. Sample I follows RBI's official form exactly, but each lender fills it in its own way.
+- Irregular schedules need a recognised shape (month rows, month ranges, dated rows, or a complete amortisation table whose principal and interest add up) or entry in the editor; anything else is refused as ambiguous rather than guessed.
 - OCR is verified on synthetic scans/photos (scan, tilted photo, sideways photo, PNG of a schedule); real-world photos can still misread digits — that is why OCR figures are flagged and the APR carries a check-the-document warning. Field labels are matched in English; Hindi-language KFS text is OCR'd but not yet parsed into fields.
 - Ollama model absent here: the live-AI path is tested via mocks/error branches only.
 - DLA directory matching intentionally omitted (no free legal snapshot).
@@ -266,7 +273,9 @@ All synthetic, fictional, clearly watermarked — in `backend/samples/`:
 - [ ] Live Ollama extraction with a real local model
 - [x] Tesseract OCR for scanned PDFs and phone photos (eng + hin)
 - [x] Dated-cashflow engine for irregular schedules and later one-off charges
-- [ ] Hindi-label field parsing; multi-column amortisation-table reading
+- [x] RBI's official KFS format (Annex A/B/C) and complete amortisation tables
+- [ ] Pilot on 30–50 real KFS documents collected with consent
+- [ ] Hindi-label field parsing
 - [ ] Official RBI DLA directory integration
 - [ ] More Indian languages
 

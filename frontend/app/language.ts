@@ -23,6 +23,7 @@ const terms: Record<string, string> = {
   "Interest rate (+ type if shown)": "ब्याज दर और प्रकार",
   "Fee disclosure: Processing fee": "प्रोसेसिंग फ़ीस", "Fee disclosure: Other charges by the lender": "ऋणदाता के अन्य शुल्क",
   "Fee disclosure: Third-party charges collected by the lender": "तीसरे पक्ष को दिए जाने वाले शुल्क",
+  "Contingent charges (penal, foreclosure)": "देरी का दंड और समय से पहले लोन बंद करने का शुल्क",
   "APR figure in KFS": "KFS में दर्ज APR", "APR computation sheet": "APR गणना पत्रक",
   "Amortisation schedule": "किस्तवार मूलधन और ब्याज का विवरण",
   "Grievance officer name": "शिकायत अधिकारी का नाम",
@@ -37,7 +38,7 @@ export const hindi = (key: string) => terms[key] ?? fieldHi[key] ?? key;
 
 const samples: Record<string, string> = {
   A: "शुरुआती फ़ीस", B: "बिना फ़ीस", C: "शिकायत संपर्क नहीं", D: "शुल्क की जानकारी नहीं",
-  E: "अधूरी किस्तें", F: "अनियमित किस्तें", G: "A की स्कैन कॉपी", H: "B की फ़ोटो",
+  E: "अधूरी किस्तें", F: "अनियमित किस्तें", G: "A की स्कैन कॉपी", H: "B की फ़ोटो", I: "RBI का आधिकारिक प्रारूप",
 };
 
 export function sampleTitle(file: string, t: Translate) {
@@ -91,6 +92,10 @@ export function checkHi({ rule, status, detail, detected, value_state }: Check) 
     if (/rows/.test(detail)) return `${/read from/.test(detail) ? "दस्तावेज़ में मिली" : "आपकी दर्ज की गई"} भुगतान तालिका · ${detail.match(/\d+/)?.[0]} पंक्तियाँ।`;
     if (!found) return status === "cannot_verify" ? "तालिका पढ़ी नहीं जा सकी। किस्तें खुद दर्ज करें।" : "राशि और किस्तों की संख्या दोनों चाहिए। तारीख सहित तालिका माँगें।";
   }
+  if (rule.startsWith("APR computation") && found) return "APR गणना पत्रक दस्तावेज़ में शामिल है। KFSGuard ने APR अलग से निकाला है; दोनों को मिलाएँ।";
+  if (rule.startsWith("Contingent")) return found
+    ? `${(detected || "").replace("Penal charges:", "देरी का दंड:").replace("Foreclosure charges:", "समय से पहले बंद करने का शुल्क:")} · ये APR में शामिल नहीं हैं; केवल किस्त में देरी या लोन जल्दी बंद करने पर लगते हैं।`
+    : "देरी का दंड और समय से पहले लोन बंद करने का शुल्क नहीं मिला। ऋणदाता से लिखित में पूछें। जानकारी न मिलना उल्लंघन का प्रमाण नहीं है।";
   if (rule.startsWith("APR computation")) return "केवल APR लिखा होना गणना पत्रक का प्रमाण नहीं है। गणना पत्रक और किस्तों की तालिका माँगें और परिणाम मिलाएँ।";
   if (rule.startsWith("Amortisation")) return found ? "दस्तावेज़ की तालिका से APR निकाला गया। इसे समझौते से मिलाएँ।" : "पूरी तालिका की पुष्टि नहीं हुई। तारीख सहित सभी किस्तों का विवरण माँगें।";
   if (rule.startsWith("Recovery")) return "इस शर्त की पुष्टि के लिए पूरा लोन समझौता चाहिए।";

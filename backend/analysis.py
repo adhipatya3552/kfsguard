@@ -247,6 +247,18 @@ def _calc_from_fields(fields: dict, upfront_separate: float = 0.0, monthly_extra
                                            "one of them is probably misread or mistyped. Check both against the document. ")
             except (TypeError, ValueError):
                 pass
+        # Annex B row 8 states the total the borrower repays. RBI's own example differs from
+        # EPI x count by Rs 6 because the EPI is printed rounded, so only a larger gap is reported.
+        try:
+            tot = (fields.get("total_amount_payable") or {}).get("value")
+            if tot and emi is not None and n_raw is not None:
+                repay = float(emi) * float(n_raw)
+                if abs(repay - float(tot)) > max(10.0, 0.005 * float(tot)):
+                    warn = (warn or "") + (
+                        f"The KFS states a total repayable of Rs {float(tot):,.0f}, but EMI Rs {float(emi):,.2f} x {float(n_raw):g} "
+                        f"is Rs {repay:,.0f}. One of these figures may be misread or misprinted; check them against the document. ")
+        except (TypeError, ValueError):
+            pass
         ocr_keys = [k for k in ("net_disbursed_amount", "emi_amount", "num_instalments", "sanctioned_amount",
                                 "processing_fee", "other_charges_re", "third_party_charges", "repayment_schedule")
                     if (fields.get(k) or {}).get("source") == "ocr" and not (fields.get(k) or {}).get("edited")]

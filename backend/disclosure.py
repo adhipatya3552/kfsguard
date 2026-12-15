@@ -119,12 +119,34 @@ def check_disclosures(fields: dict, is_digital_loan: bool = True) -> list[dict]:
             add(f"Fee disclosure: {label}", "found", f"{d} (payment: {_TIMING_WORDS.get(timing, timing)})",
                 "RBI KFS Annex A Part 1 item 8; paras 6-7", d, "positive")
 
+    # Contingent charges are outside the APR but must be stated (penal charges: RBI circular of 18-Aug-2023).
+    stated = []
+    for key, name in (("penal_charges", "Penal charges"), ("foreclosure_charges", "Foreclosure charges")):
+        pc, _, _ = _present(fields, key)
+        if pc:
+            stated.append(f"{name}: {str((fields.get(key) or {}).get('value')).strip()}")
+    if stated:
+        add("Contingent charges (penal, foreclosure)", "found",
+            "; ".join(stated) + ". These are not part of the APR; they apply only if a payment is late or the loan is closed early.",
+            "RBI KFS Annex A Part 1 item 10", "; ".join(stated), "positive")
+    else:
+        add("Contingent charges (penal, foreclosure)", "not_found",
+            "Penal and foreclosure charges were not found in the supplied document. RBI's KFS format lists them under "
+            "'Details of Contingent Charges'; ask the lender in writing. Absence here does not prove non-compliance.",
+            "RBI KFS Annex A Part 1 item 10", "", "missing")
+
     pa, da, _ = _present(fields, "disclosed_apr")
     add("APR figure in KFS", "found" if pa else "not_found",
         da if pa else "No APR figure found in the supplied document.", "RBI KFS para 6", da, "positive" if pa else "missing")
-    add("APR computation sheet", "cannot_verify",
-        "A printed APR number does not prove its computation sheet is attached. Ask for the sheet + amortisation schedule; verify against independent recalculation.",
-        "RBI KFS para 6; Annex B", "", "na")
+    ps, ds, _ = _present(fields, "apr_computation_sheet")
+    if ps:
+        add("APR computation sheet", "found",
+            f"An APR computation sheet is included ({ds}). KFSGuard recalculates the APR independently; compare the two.",
+            "RBI KFS para 6; Annex B", ds, "positive")
+    else:
+        add("APR computation sheet", "cannot_verify",
+            "A printed APR number does not prove its computation sheet is attached. Ask for the sheet + amortisation schedule; verify against independent recalculation.",
+            "RBI KFS para 6; Annex B", "", "na")
     if sch_doc:
         add("Amortisation schedule", "found",
             f"A repayment schedule ({len(sch_rows)} rows) is printed in the document and was used for the APR. "
