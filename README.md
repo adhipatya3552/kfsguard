@@ -163,7 +163,7 @@ KFSGuard/
 │   ├── local/                 # Browser runtime: PDF.js/Tesseract.js reader, Pyodide engine, bundle script
 │   └── package.json           # Next 16 + React 19
 ├── e2e/
-│   └── test_browser.py        # 67 offline Playwright checks against the production UI
+│   └── test_browser.py        # 70 offline Playwright checks against the production UI
 ├── PHASE_3_2_VERIFICATION.md  # Historical verification trail (November 2026)
 ├── PROJECT_STATUS.md          # Current status, verification results and run commands
 └── README.md
@@ -234,7 +234,7 @@ npm run typecheck
 npm run build
 ```
 
-Current results: **208 backend tests** and **67 browser checks** pass (the browser checks also run against the live site with `KFS_BASE_URL=https://kfsguard-adhipatya.vercel.app`). Test files cover: APR benchmarks (Annex B 17.07 / A 24.48 / B 18.0), RBI's official KFS format, extraction, OCR, dated schedules, AI evidence validation (incl. adversarial cases), disclosure rules, fee reconciliation, day-unit safety, partial-document integrity, API security, report validity, offline operation and the browser's upload block.
+Current results: **210 backend tests** and **70 browser checks** pass (the browser checks also run against the live site with `KFS_BASE_URL=https://kfsguard-adhipatya.vercel.app`). Test files cover: APR benchmarks (Annex B 17.07 / A 24.48 / B 18.0), RBI's official KFS format, extraction, OCR, dated schedules, AI evidence validation (incl. adversarial cases), disclosure rules, fee reconciliation, day-unit safety, partial-document integrity, API security, report validity, offline operation and the browser's upload block.
 
 ---
 
@@ -258,7 +258,7 @@ All synthetic, fictional, clearly watermarked — in `backend/samples/`:
 
 ## ⚠️ Known Limitations
 
-- Tested on three public KFS forms published by Indian banks (Jana Small Finance Bank, IDFC FIRST Bank, CSB Bank; December 2026). Blank forms produce no invented figures; Jana's form filled with test figures is read completely and, after the user enters the net amount (that form has no such row) and confirms fee timing, gives exactly the APR printed on it. Filled KFS documents of real borrowers are private, so a consented pilot is still needed. Some PDFs have a damaged text layer (IDFC's sample is partly blanked); missing figures are then asked for, never guessed.
+- Tested on three public KFS forms published by Indian banks (Jana Small Finance Bank, IDFC FIRST Bank, CSB Bank; December 2026). Blank forms produce no invented figures; Jana's form filled with test figures is read completely and, after the user accepts the suggested net amount (that form has no such row; KFSGuard offers sanctioned minus fees as a one-click choice), gives exactly the APR printed on it. Filled KFS documents of real borrowers are private, so a consented pilot is still needed. Some PDFs have a damaged text layer (IDFC's sample is partly blanked); missing figures are then asked for, never guessed.
 - Irregular schedules need a recognised shape (month rows, month ranges, dated rows, or a complete amortisation table whose principal and interest add up) or entry in the editor; anything else is refused as ambiguous rather than guessed.
 - OCR is verified on synthetic scans/photos (scan, tilted photo, sideways photo, PNG of a schedule); real-world photos can still misread digits — that is why OCR figures are flagged and the APR carries a check-the-document warning. Field labels are matched in English; Hindi-language KFS text is OCR'd but not yet parsed into fields.
 - Ollama model absent here: the live-AI path is tested via mocks/error branches only.

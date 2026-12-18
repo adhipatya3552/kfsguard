@@ -262,6 +262,20 @@ def main():
         chk = page.inner_text("#disclosures")
         check("S contingent charges and APR sheet found", "Contingent charges" in chk and "2% per month" in chk
               and "APR computation sheet is included" in chk)
+        # T: a KFS without a "net amount received" row gets a one-click, user-confirmed suggestion
+        page.select_option("select", "offer_A_fee_heavy.pdf")
+        page.wait_for_selector("text=offer_A_fee_heavy.pdf", timeout=60000)
+        page.wait_for_selector("#results:not(.is-reading) .apr-hero", timeout=60000)
+        page.get_by_label("Net received Rs", exact=True).fill("")
+        page.click("text=Recalculate with my corrections")
+        page.wait_for_selector(".net-hint button", timeout=20000)
+        check("T missing net offers sanctioned minus fees", "₹47,000" in page.inner_text(".net-hint"))
+        page.click(".net-hint button")
+        check("T suggestion fills the field but waits for recalculation",
+              page.get_by_label("Net received Rs", exact=True).input_value() == "47000" and page.locator("text=Unsaved changes").count() > 0)
+        page.click("text=Recalculate with my corrections")
+        page.wait_for_selector("#results .apr-hero:has-text('24.48%')", timeout=20000)
+        check("T accepted suggestion gives the same 24.48%", page.locator(".net-hint").count() == 0)
         ctx.set_offline(False)
         page.wait_for_timeout(1000)
         check("No requests during OCR or on reconnect", not requests, str(requests))

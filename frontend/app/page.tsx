@@ -296,6 +296,31 @@ export default function Page() {
   });
   const aiPending = Object.values(fields || {}).some(f => f?.status === "found-ai" && !f.confirmed);
   const fix = fields && calcErr ? correction(calcErr, fields, t) : null;
+  // Many official KFS forms have no "net amount received" row. RBI defines it as the sanctioned amount
+  // minus the fees (Annex B row 7), so offer that figure for the user to accept; never assume it silently.
+  const netHint = (() => {
+    if (!fields || fix?.id !== "net_disbursed_amount" || fields.net_disbursed_amount?.value != null) return null;
+    const sanctioned = Number(fields.sanctioned_amount?.value);
+    if (!(sanctioned > 0)) return null;
+    const keys = (["processing_fee", "other_charges_re", "third_party_charges"] as const)
+      .filter(k => Number(fields[k]?.value) > 0);
+    if (keys.some(k => !["unknown", "deducted_upfront"].includes(String(fields[k]?.timing || "unknown")))) return null;
+    const fees = Math.round(keys.reduce((sum, k) => sum + Number(fields[k]?.value), 0) * 100) / 100;
+    const net = Math.round((sanctioned - fees) * 100) / 100;
+    return net > 0 ? { net, fees, keys } : null;
+  })();
+  function useSuggestedNet() {
+    if (!netHint) return;
+    setFields(prev => {
+      if (!prev) return prev;
+      const next: typeof prev = { ...prev, net_disbursed_amount: { ...prev.net_disbursed_amount, value: netHint.net, raw: String(netHint.net),
+        edited: true, needs_review: false, confidence: "user-confirmed", status: "found",
+        evidence: "Accepted by user: sanctioned amount minus listed fees" } };
+      for (const k of netHint.keys) next[k] = { ...next[k], timing: "deducted_upfront", edited: true };
+      return next;
+    });
+    markStale();
+  }
   const target = fix?.id || (aiPending ? "ai" : flagged[0]?.[1]) || "summary";
   const nextLabel = fix ? t("Go to correction", "सुधार करें") :
     aiPending ? t("Review AI suggestions", "AI के सुझाव जाँचें") :
@@ -429,6 +454,15 @@ export default function Page() {
       {!stale && calcErr && fix && <div className="notice err" role="alert">
         <b>{t("APR couldn’t be calculated", "APR की गणना नहीं हो सकी")}</b>
         <p>{fix.text}</p>
+        {netHint && <div className="net-hint">
+          <p>{netHint.fees > 0
+            ? t(`This KFS has no “net amount received” row. If the ${money(netHint.fees)} of fees are deducted from the loan, you receive ${money(netHint.net)}.`,
+                `इस KFS में “मिली राशि” की पंक्ति नहीं है। अगर ${money(netHint.fees)} की फ़ीस लोन से काटी जाती है, तो आपको ${money(netHint.net)} मिलेंगे।`)
+            : t(`This KFS has no “net amount received” row and lists no fees. If nothing is deducted, you receive the full ${money(netHint.net)}.`,
+                `इस KFS में “मिली राशि” की पंक्ति नहीं है और कोई फ़ीस नहीं लिखी है। अगर कुछ नहीं कटता, तो आपको पूरे ${money(netHint.net)} मिलेंगे।`)}</p>
+          <button type="button" className="btn" onClick={useSuggestedNet} disabled={loading}>{t(`Use ${money(netHint.net)} as the amount received`, `${money(netHint.net)} को मिली राशि मानें`)}</button>
+          <p className="small">{t("Only if this matches your loan. If fees are paid separately, type the amount you actually receive instead.", "सिर्फ़ तभी चुनें जब यह आपके लोन से मेल खाए। फ़ीस अलग से देनी हो, तो असल में मिलने वाली राशि खुद भरें।")}</p>
+        </div>}
         <details className="diagnostic"><summary>{t("Technical details", "मूल तकनीकी विवरण")}</summary><p className="small" lang="en">{calcErr}</p></details>
       </div>}
       {[calcWarn, ocrWarn].map((warning, i) => warning && <div key={i} className="notice warn">{t(warning, warningHi(warning))}{detail(warning)}</div>)}

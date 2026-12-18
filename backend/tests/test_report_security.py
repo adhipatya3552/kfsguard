@@ -101,3 +101,23 @@ def test_excessive_pages_rejected():
     buf = io.BytesIO(); doc.save(buf); data = buf.getvalue()
     r = c.post("/analyze", files={"file": ("big.pdf", data, "application/pdf")})
     assert r.status_code == 400
+
+
+def test_cors_only_trusts_this_projects_origins():
+    from fastapi.testclient import TestClient
+    from backend.app import app
+    c = TestClient(app)
+    ok = {"https://kfsguard-adhipatya.vercel.app",
+          "https://kfsguard-adhipatya-3ezqfwopx-adhipatya3552s-projects.vercel.app", "http://localhost:3100"}
+    bad = {"https://kfsguard-adhipatya-evil.vercel.app", "https://kfsguard-adhipatya-x-other-projects.vercel.app",
+           "https://evil.example"}
+    for origin in ok | bad:
+        r = c.get("/health", headers={"Origin": origin})
+        assert (r.headers.get("access-control-allow-origin") == origin) == (origin in ok), origin
+
+
+def test_oversized_json_body_is_refused_before_parsing():
+    from fastapi.testclient import TestClient
+    from backend.app import app
+    r = TestClient(app).post("/recalculate", content=b"{}", headers={"Content-Type": "application/json", "Content-Length": str(50 * 1024 * 1024)})
+    assert r.status_code == 413

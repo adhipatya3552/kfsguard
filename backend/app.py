@@ -18,9 +18,24 @@ import os as _os
 # plus the project's own Vercel URLs (production and preview deployments).
 _ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:3100", "http://127.0.0.1:3100"] + \
     [o.strip().rstrip("/") for o in _os.environ.get("KFSGUARD_ALLOWED_ORIGINS", "").split(",") if o.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=_ORIGINS,
-                   allow_origin_regex=r"https://kfsguard-adhipatya(-[a-z0-9-]+)?\.vercel\.app",
-                   allow_methods=["*"], allow_headers=["*"])
+# Exact production origin, plus preview deployments of THIS Vercel account only. The old pattern
+# 'kfsguard-adhipatya(-...)?.vercel.app' also matched a project any other account could name
+# 'kfsguard-adhipatya-anything', which would then have been allowed to read API responses.
+app.add_middleware(CORSMiddleware, allow_origins=_ORIGINS + ["https://kfsguard-adhipatya.vercel.app"],
+                   allow_origin_regex=r"https://kfsguard-adhipatya-[a-z0-9]+-adhipatya3552s-projects\.vercel\.app",
+                   allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
+
+# Uploads are capped while streaming; JSON bodies (/recalculate, /report_json) are capped here so a
+# huge request cannot exhaust memory before validation runs.
+MAX_BODY = 12 * 1024 * 1024
+
+
+@app.middleware("http")
+async def _limit_body(request, call_next):
+    size = request.headers.get("content-length")
+    if size is not None and (not size.isdigit() or int(size) > MAX_BODY):
+        return Response("Request too large (limit 12 MB).", status_code=413)
+    return await call_next(request)
 
 ALLOWED = {".pdf", ".jpg", ".jpeg", ".png"}
 MAX_MB = 10
