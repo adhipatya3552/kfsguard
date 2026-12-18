@@ -41,7 +41,10 @@ export function makeReport(result: Analysis, lang: "en" | "hi", filename: string
         const timing = fields[key]?.timing || "unknown";
         const amount = fields[key]?.value;
         return [t(FEE_LABEL[key], hindi(key).replace(" ₹", "")),
-          amount == null ? t("Not in document", "दस्तावेज़ में नहीं") : money(key) + " · " + t(TIMING[timing] || timing, hindi(timing))];
+          amount == null ? t("Not in document", "दस्तावेज़ में नहीं") :
+          // A ₹0 fee is never paid, so a payment time would be meaningless ("₹0 · timing not stated").
+          Number(amount) === 0 ? money(key) + " · " + t("none charged", "कोई शुल्क नहीं") :
+          money(key) + " · " + t(TIMING[timing] || timing, hindi(timing))];
       }),
       [t("Disclosed APR", "दर्ज APR"), value("disclosed_apr") === "—" ? "—" : value("disclosed_apr") + "%"],
       [t("APR method", "गणना विधि"), payments.length ? t("Dated schedule", "तारीखवार तालिका") : t("Equal monthly EMIs", "समान मासिक किस्तें")],
