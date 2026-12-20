@@ -21,7 +21,7 @@ const SHARE_TEXT = "Check a loan's true yearly cost (APR) and what's missing fro
 // WhatsApp and LinkedIn show a square image as a small thumbnail beside the text
 // (a wide image becomes a large banner), so og:image is the square logo.
 // X keeps the wide banner, which suits its large card.
-const SHARE_ICON = { url: "/og-square.png", width: 600, height: 600, type: "image/png", alt: "KFSGuard logo" };
+const SHARE_ICON = { url: "/og-square.png", width: 256, height: 256, type: "image/png", alt: "KFSGuard logo" };
 const SHARE_IMAGE = { url: "/og.jpg", width: 1200, height: 630, type: "image/jpeg",
   alt: "KFSGuard: The rate says 18%. You pay 24.48%." };
 
