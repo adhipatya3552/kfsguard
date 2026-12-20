@@ -133,7 +133,7 @@ def main():
         # G: AI controls honest when Ollama absent
         check("G AI switch hidden when no local AI exists", page.locator("text=Use local AI-assisted").count() == 0)
         check("G language has one control (navbar)", page.locator('button[aria-pressed]:has-text("हिंदी")').count() == 1)
-        check("G AI unavailable stated", "unavailable" in page.content().lower())
+        check("G AI absence stated plainly", "Local AI helper: off" in page.content())
 
         ctx.set_offline(False)
         page.wait_for_timeout(1000)
@@ -306,7 +306,7 @@ def main():
         csp = page.goto(BASE, wait_until="networkidle").headers.get("content-security-policy", "")
         connect = next((d.strip() for d in csp.split(";") if d.strip().startswith("connect-src")), "")
         check("P CSP limits connections to this site and this computer",
-              connect.split()[1:] and all(s in ("'self'", "http://127.0.0.1:8000", "http://localhost:8000") for s in connect.split()[1:]), csp)
+              connect.split()[1:] and all(s in ("'self'", "data:", "http://127.0.0.1:8000", "http://localhost:8000") for s in connect.split()[1:]), csp)
         blocked = page.evaluate("""async () => {
             const seen = new Promise(r => document.addEventListener('securitypolicyviolation', e => r(e.violatedDirective), { once: true }));
             let sent = true;

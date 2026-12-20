@@ -12,7 +12,10 @@ const csp = [
   // 'unsafe-eval' only in development (React dev tooling).
   `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${dev ? " 'unsafe-eval'" : ""}`,
   "worker-src 'self' blob:",
-  `connect-src 'self' http://127.0.0.1:8000 http://localhost:8000${dev ? " ws: http://localhost:*" : ""}`,
+  // data: lets Tesseract load its WebAssembly core from an in-memory data URI
+  // (otherwise the browser logs two CSP errors before it falls back). A data: URI
+  // carries bytes already inside the page and cannot send anything off the device.
+  `connect-src 'self' data: http://127.0.0.1:8000 http://localhost:8000${dev ? " ws: http://localhost:*" : ""}`,
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "style-src 'self' 'unsafe-inline'",

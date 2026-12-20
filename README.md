@@ -180,7 +180,7 @@ KFSGuard/
 
 1. **Offline test.** Open the site and wait for **Ready offline in this tab** (the first visit downloads the Python runtime, OCR models, PDF libraries, fonts and synthetic samples). Disconnect from the internet, then select a fresh PDF or photo, edit a value, recalculate and download a report. Everything works with no network. Reloading the site needs connectivity.
 2. **Network panel.** Open DevTools → Network, clear it, analyse a document: no request carries the file.
-3. **Browser-enforced policy.** Every page is served with a `Content-Security-Policy` whose `connect-src` allows only the site itself and the optional companion on this computer (`127.0.0.1:8000`). The browser blocks any attempt to send data elsewhere. Try it in the DevTools console: `fetch('https://example.com', {method: 'POST', body: 'x'})` is refused with a CSP violation.
+3. **Browser-enforced policy.** Every page is served with a `Content-Security-Policy` whose `connect-src` allows only the site itself, in-memory `data:` URIs (the OCR engine loads itself from one; they cannot send anything off the device) and the optional companion on this computer (`127.0.0.1:8000`). The browser blocks any attempt to send data elsewhere. Try it in the DevTools console: `fetch('https://example.com', {method: 'POST', body: 'x'})` is refused with a CSP violation.
 4. **Automated proof.** `e2e/test_browser.py` analyses documents and runs OCR offline, asserts that no request is made, and checks that the browser blocks an outside upload.
 
 ## 🚀 Getting Started

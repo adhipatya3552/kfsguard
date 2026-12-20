@@ -416,7 +416,8 @@ export default function Page() {
               <summary><Icon name="lock"/> {t("Verify local processing", "स्थानीय जाँच की पुष्टि करें")} <Icon name="chevron"/></summary>
               <p>{t("Once ready, keep this tab open, disconnect Wi-Fi or mobile data, then choose a new document. Check the APR, edit a figure and download your report. Reloading requires a connection.", "तैयार होने पर यह टैब खुला रखें। इंटरनेट बंद करके नया दस्तावेज़ चुनें। APR जाँचें, कोई आँकड़ा बदलें और रिपोर्ट डाउनलोड करें। पेज दोबारा खोलने के लिए इंटरनेट चाहिए।")}</p>
               <p>{t("This tab loads the reader, English and Hindi OCR, calculation rules and report font in advance. KFSGuard saves only your language preference.", "यह टैब पहले ही दस्तावेज़ रीडर, अंग्रेज़ी और हिंदी OCR, गणना के नियम और रिपोर्ट का फ़ॉन्ट लोड करता है। KFSGuard सिर्फ़ आपकी भाषा की पसंद सहेजता है।")}</p>
-              <p>Ollama · {canAssist ? t("available", "उपलब्ध") : t("unavailable", "उपलब्ध नहीं")}</p>
+              <p>{canAssist ? t("Local AI helper (Ollama): available", "स्थानीय AI सहायक (Ollama): उपलब्ध")
+                : t("Local AI helper: off. Not needed: every calculation follows fixed rules.", "स्थानीय AI सहायक: बंद। इसकी ज़रूरत नहीं: हर गणना तय नियमों से होती है।")}</p>
             </details>
           </div>
         </div>
