@@ -13,8 +13,19 @@ const ICON = "data:image/svg+xml," + encodeURIComponent(
   '<rect width="64" height="64" rx="14" fill="url(#g)"/><text x="32" y="43" font-family="Arial, Helvetica, sans-serif" ' +
   'font-size="30" font-weight="700" fill="#fff" text-anchor="middle">K₹</text></svg>');
 
+// Link previews (WhatsApp, LinkedIn, X, Telegram). Only those services' servers fetch
+// og.jpg; a visitor's browser never requests it, so no page behaviour changes.
+const SITE = "https://kfsguard-adhipatya.vercel.app";
+const SHARE_TITLE = "KFSGuard: Know your loan before you take it";
+const SHARE_TEXT = "Check a loan's true yearly cost (APR) and what's missing from its Key Facts Statement. Free, private, works on your phone, in English and Hindi.";
+const SHARE_IMAGE = { url: "/og.jpg", width: 1200, height: 630, type: "image/jpeg",
+  alt: "KFSGuard: The rate says 18%. You pay 24.48%." };
+
 export const metadata = { title: "KFSGuard - Know Your Loan Before You Take It", description: "Independent APR and KFS disclosure checks for Indian borrowers",
-  icons: { icon: ICON } };
+  icons: { icon: ICON },
+  metadataBase: new URL(SITE),
+  openGraph: { type: "website", url: "/", siteName: "KFSGuard", locale: "en_IN", title: SHARE_TITLE, description: SHARE_TEXT, images: [SHARE_IMAGE] },
+  twitter: { card: "summary_large_image", title: SHARE_TITLE, description: SHARE_TEXT, images: [SHARE_IMAGE.url] } };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return <html lang="en"><body>{children}</body></html>;
