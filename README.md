@@ -189,7 +189,7 @@ KFSGuard/
 
 Use Node.js 24 in the frontend directory. Run `npm ci`, `npm run build` and `npm run start -- --port 3100`. For development use `npm run dev`. The production build is appropriate for offline testing because the development server uses live updates.
 
-For Vercel use `frontend/` as the root and `npm run build` as the build command. The browser path ignores `NEXT_PUBLIC_API_URL`. The `Dockerfile` and `render.yaml` remain for anyone who wants to host the API separately; the hosted instance is suspended.
+For Vercel use `frontend/` as the root and `npm run build` as the build command. Deploys are made with `npx vercel deploy --prod` from `frontend/`; the root `vercel.json` turns off Vercel's automatic GitHub builds, which would otherwise build the repository root and fail. The browser path ignores `NEXT_PUBLIC_API_URL`. The `Dockerfile` and `render.yaml` remain for anyone who wants to host the API separately; the hosted instance is suspended.
 
 The npm prebuild and predev steps run `local/prepare.mjs`. When the backend folder is present this refreshes `frontend/local/standalone.json.gz` from the five Python modules and eight explicitly listed samples. Include this snapshot when shipping a frontend-only checkout. The script also assembles the self-hosted runtime in `public/kfs/` from the locked npm packages. The bundled Mukta font is distributed under the license in `local/OFL.txt`.
 
