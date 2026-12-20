@@ -22,14 +22,13 @@ const SHARE_TEXT = "Check a loan's true yearly cost (APR) and what's missing fro
 // (a wide image becomes a large banner), so og:image is the square logo.
 // X keeps the wide banner, which suits its large card.
 const SHARE_ICON = { url: "/og-square.png", width: 256, height: 256, type: "image/png", alt: "KFSGuard logo" };
-const SHARE_IMAGE = { url: "/og.jpg", width: 1200, height: 630, type: "image/jpeg",
-  alt: "KFSGuard: The rate says 18%. You pay 24.48%." };
 
 export const metadata = { title: "KFSGuard - Know Your Loan Before You Take It", description: "Independent APR and KFS disclosure checks for Indian borrowers",
   icons: { icon: ICON },
   metadataBase: new URL(SITE),
   openGraph: { type: "website", url: "/", siteName: "KFSGuard", locale: "en_IN", title: SHARE_TITLE, description: SHARE_TEXT, images: [SHARE_ICON] },
-  twitter: { card: "summary_large_image", title: SHARE_TITLE, description: SHARE_TEXT, images: [SHARE_IMAGE.url] } };
+  // Only the small square logo is offered: WhatsApp picks the wide banner when it sees one.
+  twitter: { card: "summary", title: SHARE_TITLE, description: SHARE_TEXT, images: [SHARE_ICON.url] } };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return <html lang="en"><body>{children}</body></html>;
